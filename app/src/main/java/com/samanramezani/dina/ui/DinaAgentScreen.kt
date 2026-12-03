@@ -282,10 +282,17 @@ private fun copyToClipboard(context: Context, label: String, value: String) {
     clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
 }
 
-private fun importModel(context: Context, uri: Uri): File {
-    val dir = File(context.filesDir, "models").apply { mkdirs() }
-    val temp = File(dir, "qwen3.8-2b.gguf.part")
-    val target = File(dir, "qwen3.8-2b.gguf")
+private fun displayName(context: Context, uri: Uri): String {
+    val cursor = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+    cursor?.use { if (it.moveToFirst()) return it.getString(0) ?: "upload.bin" }
+    return uri.lastPathSegment?.substringAfterLast('/') ?: "upload.bin"
+}
+
+private fun importGguf(context: Context, uri: Uri, folder: String): File {
+    val dir = File(context.filesDir, folder).apply { mkdirs() }
+    val original = displayName(context, uri).replace(Regex("[^A-Za-z0-9._-]"), "_")
+    val target = File(dir, "${UUID.randomUUID()}_${original}")
+    val temp = File(dir, target.name + ".part")
     context.contentResolver.openInputStream(uri).use { input ->
         requireNotNull(input) { "فایل قابل خواندن نیست." }
         temp.outputStream().use { output -> input.copyTo(output, 1024 * 1024) }
@@ -295,7 +302,23 @@ private fun importModel(context: Context, uri: Uri): File {
         val magic = ByteArray(4)
         require(stream.read(magic) == 4 && magic.decodeToString() == "GGUF") { "فایل GGUF معتبر نیست." }
     }
-    if (target.exists()) target.delete()
-    check(temp.renameTo(target)) { "انتقال مدل ناموفق بود." }
+    check(temp.renameTo(target)) { "انتقال فایل ناموفق بود." }
+    return target
+}
+
+private fun importImage(context: Context, uri: Uri): File {
+    val type = context.contentResolver.getType(uri).orEmpty()
+    require(type.startsWith("image/")) { "فایل انتخاب‌شده تصویر نیست." }
+    val dir = File(context.filesDir, "images").apply { mkdirs() }
+    val original = displayName(context, uri).replace(Regex("[^A-Za-z0-9._-]"), "_")
+    val ext = original.substringAfterLast('.', "jpg").lowercase(Locale.ROOT).takeIf { it in setOf("jpg", "jpeg", "png", "webp", "bmp", "gif") } ?: "jpg"
+    val target = File(dir, "${UUID.randomUUID()}.$ext")
+    val temp = File(dir, target.name + ".part")
+    context.contentResolver.openInputStream(uri).use { input ->
+        requireNotNull(input) { "تصویر قابل خواندن نیست." }
+        temp.outputStream().use { output -> input.copyTo(output, 256 * 1024) }
+    }
+    require(temp.length() > 0) { "فایل تصویر خالی است." }
+    check(temp.renameTo(target)) { "ذخیره تصویر ناموفق بود." }
     return target
 }
