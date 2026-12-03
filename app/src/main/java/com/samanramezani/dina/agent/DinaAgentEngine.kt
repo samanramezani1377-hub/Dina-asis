@@ -60,7 +60,12 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     suspend fun executeRequest(request: String, imageFile: File? = null): String {
         check(loaded) { "ابتدا مدل GGUF را بارگذاری کن." }
         require(request.isNotBlank())
-        if (imageFile != null) require(imageFile.isFile && imageFile.canRead()) { "فایل تصویر وظیفه موجود یا قابل خواندن نیست: ${imageFile.name}" }
+        if (imageFile != null) {
+            require(imageFile.isFile && imageFile.canRead() && imageFile.length() > 0) {
+                "فایل تصویر وظیفه موجود، قابل خواندن یا غیرخالی نیست: ${imageFile.name}"
+            }
+            logs.info("IMAGE_HANDOFF_READY file=${imageFile.name} bytes=${imageFile.length()} readable=${imageFile.canRead()} mmprojLoaded=${loadedMmprojPath != null}")
+        }
         val invoiceAction = (request.contains("فاکتور") || request.contains("صورتحساب")) && listOf("بساز", "ایجاد", "ثبت کن", "صادر کن", "تهیه کن").any { request.contains(it) }
         val imageQuestionOnly = imageFile != null && !invoiceAction
         if (imageFile != null) logs.info("درخواست چندوجهی؛ تصویر=${imageFile.name} | نوع=${if (imageQuestionOnly) "پرسش تصویری" else "برنامه‌ریزی حسابداری همراه تصویر"}")
