@@ -127,13 +127,20 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             logs.error("خروجی مدل JSON معتبر نبود", t)
             return JSONObject().put("report_type", "DINA_AGENT_TEST_REPORT").put("status", "FAILED")
                 .put("request", request).put("plan_parse_error", t.message ?: "invalid model output")
-                .put("raw_model_output", raw).put("performance", performance).put("simulation_only", true)
+                .put("raw_model_output", raw).put("performance", performance)
+                .put("model", loadedPath?.substringAfterLast("/") ?: "unknown GGUF")
+                .put("model_family", if (loadedLiquidModel) "Liquid/LFM3" else "other")
+                .put("runtime", "llama.cpp b11960 + libmtmd")
+                .put("vision_projector_loaded", loadedMmprojPath != null)
+                .put("image_attached", imageFile != null)
+                .put("image_file_name", imageFile?.name ?: JSONObject.NULL)
+                .put("simulation_only", true)
                 .put("real_accounting_system_touched", false).put("generated_at_epoch_ms", System.currentTimeMillis()).toString(2)
         }
 
         if (plan.needsClarification) {
             logs.warn("مدل برای ادامه اطلاعات بیشتری درخواست کرده است")
-            return report(request, raw, plan, emptyList(), "NEEDS_INPUT", performance)
+            return report(request, raw, plan, emptyList(), "NEEDS_INPUT", performance, imageFile)
         }
 
         if (request.contains("فاکتور") || request.contains("صورتحساب")) {
@@ -142,7 +149,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             if (actual != required) {
                 val reason = "مراحل فاکتور ناقص یا نامرتب است؛ مراحل لازم: ${required.joinToString(" -> ")}"
                 logs.error(reason + " | برنامه مدل: ${actual.joinToString(" -> ")}")
-                return JSONObject(report(request, raw, plan, emptyList(), "FAILED", performance))
+                return JSONObject(report(request, raw, plan, emptyList(), "FAILED", performance, imageFile))
                     .put("plan_validation_error", reason).toString(2)
             }
         }
@@ -168,7 +175,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             results.lastOrNull()?.optBoolean("success", false) == true
         val status = if (failed || ((request.contains("فاکتور") || request.contains("صورتحساب")) && !finalConfirmed)) "FAILED" else "COMPLETED"
         logs.info("پردازش درخواست پایان یافت؛ status=$status")
-        return report(request, raw, plan, results, status, performance)
+        return report(request, raw, plan, results, status, performance, imageFile)
     }
 
     private fun buildPrompt(request: String, hasImage: Boolean = false, liquid: Boolean = false): String = if (liquid) buildLiquidPrompt(request, hasImage) else buildString {
@@ -234,7 +241,7 @@ send_invoice را فقط وقتی اضافه کن که کاربر صریحاً �
         append("\n{{DINA_IMAGE}}")
         append("<|im_end|>\n<|im_start|>assistant\n<think>")
     }
-    private fun report(request: String, raw: String, plan: AgentPlan, steps: List<JSONObject>, status: String, performance: JSONObject) =
+    private fun report(request: String, raw: String, plan: AgentPlan, steps: List<JSONObject>, status: String, performance: JSONObject, imageFile: File? = null) =
         JSONObject().put("report_type", "DINA_AGENT_TEST_REPORT").put("status", status).put("request", request)
             .put("plan_summary", plan.summary).put("clarification_questions", JSONArray(plan.questions))
             .put("planned_steps", JSONArray(plan.steps.map {
@@ -242,7 +249,12 @@ send_invoice را فقط وقتی اضافه کن که کاربر صریحاً �
             }))
             .put("executed_steps", JSONArray(steps)).put("raw_model_output", raw)
             .put("performance", performance)
-            .put("model", "Qwen 3.8 2B GGUF").put("runtime", "llama.cpp Android")
+            .put("model", loadedPath?.substringAfterLast("/") ?: "unknown GGUF")
+            .put("model_family", if (loadedLiquidModel) "Liquid/LFM3" else "other")
+            .put("runtime", "llama.cpp b11960 + libmtmd")
+            .put("vision_projector_loaded", loadedMmprojPath != null)
+            .put("image_attached", imageFile != null)
+            .put("image_file_name", imageFile?.name ?: JSONObject.NULL)
             .put("execution_backend", "CPU").put("simulation_only", true)
             .put("real_accounting_system_touched", false)
             .put("generated_at_epoch_ms", System.currentTimeMillis()).toString(2)
