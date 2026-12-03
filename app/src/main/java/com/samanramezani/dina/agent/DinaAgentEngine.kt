@@ -13,10 +13,12 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     @Volatile private var loaded = false
     @Volatile private var loadedPath: String? = null
     @Volatile private var loadedMmprojPath: String? = null
+    @Volatile private var loadedLiquidModel: Boolean = false
 
     fun isLoaded() = loaded
     fun loadedModelPath() = loadedPath
     fun isVisionReady() = loaded && loadedMmprojPath != null
+    fun isLiquidModel() = loadedLiquidModel
 
     suspend fun loadModel(file: File, contextLength: Int = 8192, mmprojFile: File? = null) = withContext(Dispatchers.IO) {
         logs.info("بررسی فایل مدل: ${file.name} | حجم=${file.length()} بایت")
@@ -29,12 +31,14 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             check(result == 0) { "بارگذاری مدل ناموفق بود؛ کد Native: $result" }
             loadedPath = file.absolutePath
             loadedMmprojPath = mmprojFile?.absolutePath
+            loadedLiquidModel = file.name.contains("liquid", ignoreCase = true) || file.name.contains("lfm3", ignoreCase = true)
             loaded = true
             logs.info("بارگذاری مدل موفق بود؛ زمان=${System.currentTimeMillis() - started}ms | context=$contextLength")
         } catch (t: Throwable) {
             loaded = false
             loadedPath = null
             loadedMmprojPath = null
+            loadedLiquidModel = false
             logs.error("خطا در بارگذاری مدل", t)
             throw t
         }
@@ -46,6 +50,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         loaded = false
         loadedPath = null
         loadedMmprojPath = null
+        loadedLiquidModel = false
         logs.info("مدل آزاد شد")
     }
 
@@ -58,7 +63,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         if (imageFile != null) logs.info("درخواست چندوجهی؛ تصویر=${imageFile.name} | نوع=${if (imageQuestionOnly) "پرسش تصویری" else "برنامه‌ریزی حسابداری همراه تصویر"}")
         logs.info("شروع پردازش درخواست؛ طول متن=${request.length} نویسه")
         val started = System.currentTimeMillis()
-        val prompt = if (imageQuestionOnly) buildVisionPrompt(request) else buildPrompt(request, imageFile != null)
+        val prompt = if (imageQuestionOnly) buildVisionPrompt(request, loadedLiquidModel) else buildPrompt(request, imageFile != null, loadedLiquidModel)
         val promptTokens = runCatching { NativeLlamaCpp.countTokens(prompt) }.getOrDefault(-1)
         logs.info("توکن‌سازی prompt؛ توکن ورودی=${if (promptTokens >= 0) promptTokens else "نامشخص"}")
         var generationStats: NativeGenerationStats? = null
@@ -102,7 +107,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 .put("report_type", "DINA_MULTIMODAL_TEST_REPORT")
                 .put("status", "COMPLETED")
                 .put("request", request)
-                .put("response", raw.trim())
+                .put("response", if (loadedLiquidModel) raw.substringAfter("</think>", raw).trim() else raw.trim())
                 .put("image_attached", true)
                 .put("image_file_name", imageFile?.name ?: JSONObject.NULL)
                 .put("performance", performance)
@@ -166,7 +171,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         return report(request, raw, plan, results, status, performance)
     }
 
-    private fun buildPrompt(request: String, hasImage: Boolean = false) = buildString {
+    private fun buildPrompt(request: String, hasImage: Boolean = false, liquid: Boolean = false): String = if (liquid) buildLiquidPrompt(request, hasImage) else buildString {
         append("<|im_start|>system\n")
         append("""تو موتور برنامه‌ریز یک دستیار حسابداری آزمایشی هستی، نه چت‌بات.
 فقط یک شیء JSON معتبر برگردان؛ هیچ متن یا Markdown بیرون JSON ننویس.
@@ -189,7 +194,7 @@ send_invoice را فقط وقتی اضافه کن که کاربر صریحاً �
         append("<|im_end|>\n<|im_start|>assistant\n<|channel|>final\n")
     }
 
-    private fun buildVisionPrompt(request: String) = buildString {
+    private fun buildVisionPrompt(request: String, liquid: Boolean): String = if (liquid) buildLiquidVisionPrompt(request) else buildString {
         append("<|im_start|>system\n")
         append("به فارسی به پیام کاربر و تصویر پیوست‌شده پاسخ بده. تصویر را واقعاً بررسی کن؛ اگر متن، جدول، فاکتور یا شیء دیده می‌شود جزئیات قابل مشاهده را استخراج کن. اگر چیزی خوانا نیست حدس نزن و عدم قطعیت را بگو. پاسخ را طبیعی و مستقیم بنویس و JSON یا ابزار حسابداری تولید نکن.\n")
         append("<|im_end|>\n<|im_start|>user\n")
@@ -198,6 +203,28 @@ send_invoice را فقط وقتی اضافه کن که کاربر صریحاً �
         append("<|im_end|>\n<|im_start|>assistant\n<|channel|>final\n")
     }
 
+    private fun buildLiquidPrompt(request: String, hasImage: Boolean) = buildString {
+        append("<|im_start|>system\\n")
+        append("""تو موتور برنامه‌ریز یک دستیار حسابداری آزمایشی هستی، نه چت‌بات.
+فقط یک شیء JSON معتبر برگردان؛ هیچ متن یا Markdown بیرون JSON ننویس.
+ابزارهای مجاز: find_customer, find_product, calculate_total, create_invoice, confirm_invoice, send_invoice.
+برای درخواست ساخت فاکتور، پنج مرحله find_customer، find_product، calculate_total، create_invoice و confirm_invoice را به همین ترتیب بساز.
+اگر اطلاعات مشتری، محصول یا مبلغ ناقص است needs_clarification=true و steps=[] برگردان.
+send_invoice را فقط با درخواست صریح ارسال اضافه کن. همه عملیات شبیه‌سازی هستند.""".trimIndent())
+        append("<|im_end|>\\n<|im_start|>user\\n")
+        append(request.trim())
+        if (hasImage) append("\\n{{DINA_IMAGE}}")
+        append("<|im_end|>\\n<|im_start|>assistant\\n<think>")
+    }
+
+    private fun buildLiquidVisionPrompt(request: String) = buildString {
+        append("<|im_start|>system\\n")
+        append("به فارسی به پیام کاربر و تصویر پیوست‌شده پاسخ بده. متن، جدول، فاکتور و اشیای قابل مشاهده را دقیق توصیف کن. اگر چیزی خوانا نیست حدس نزن. پاسخ طبیعی و مستقیم باشد.\\n")
+        append("<|im_end|>\\n<|im_start|>user\\n")
+        append(request.trim())
+        append("\\n{{DINA_IMAGE}}")
+        append("<|im_end|>\\n<|im_start|>assistant\\n<think>")
+    }
     private fun report(request: String, raw: String, plan: AgentPlan, steps: List<JSONObject>, status: String, performance: JSONObject) =
         JSONObject().put("report_type", "DINA_AGENT_TEST_REPORT").put("status", status).put("request", request)
             .put("plan_summary", plan.summary).put("clarification_questions", JSONArray(plan.questions))
