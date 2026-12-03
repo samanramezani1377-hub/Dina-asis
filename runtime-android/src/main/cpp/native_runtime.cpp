@@ -768,6 +768,7 @@ static void checkpoint(const char *event) {
 }
 
 static void free_all() {
+    if (g_mtmd) { mtmd_free(g_mtmd); g_mtmd = nullptr; }
     if (g_spec) { common_speculative_free(g_spec); g_spec = nullptr; }
     g_spec_init.reset();
     g_spec_requested = false;
@@ -1109,9 +1110,16 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeLoad(JNIEnv *env, jc
     const char *path = env->GetStringUTFChars(jpath, nullptr);
     if (!path) { checkpoint("PATH_UTF8_FAILED"); return 3; }
     const std::string stable_model_path(path);
+    std::string stable_mmproj_path;
+    if (jdraftpath) {
+        const char * mmproj = env->GetStringUTFChars(jdraftpath, nullptr);
+        if (mmproj) {
+            stable_mmproj_path = mmproj;
+            env->ReleaseStringUTFChars(jdraftpath, mmproj);
+        }
+    }
     g_spec_draft_path.clear(); g_spec_requested = false; g_spec_mtp = false; g_target_model_path.clear(); g_spec_accept_ema = 1.0;
-    // Draft/speculative decoding is removed from the product; retain the legacy JNI argument but never use it.
-    (void) jdraftpath;
+    // The legacy JNI fourth argument now carries an optional multimodal projector path.
     g_spec_draft_path.clear();
     g_spec_requested = false;
     g_spec_mtp = false;
@@ -1227,8 +1235,27 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeLoad(JNIEnv *env, jc
         const bool spec_ready = init_speculative_runtime();
         checkpoint(spec_ready ? "SPECULATIVE_INIT_RETURNED_SUCCESS" : "SPECULATIVE_INIT_RETURNED_FAILED");
     }
+    if (!stable_mmproj_path.empty()) {
+        mtmd_context_params mm_params = mtmd_context_params_default();
+        mm_params.use_gpu = false;
+        mm_params.n_threads = generation_threads();
+        mm_params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+        mm_params.warmup = false;
+        append_native_trace((std::string("NATIVE_MULTIMODAL_PROJECTOR_LOAD_STARTED path=") + stable_mmproj_path).c_str());
+        g_mtmd = mtmd_init_from_file(stable_mmproj_path.c_str(), g_model, mm_params);
+        if (!g_mtmd) {
+            append_native_trace("NATIVE_MULTIMODAL_PROJECTOR_LOAD_FAILED");
+            env->ReleaseStringUTFChars(jpath, path);
+            return 4;
+        }
+        append_native_trace("NATIVE_MULTIMODAL_PROJECTOR_LOAD_COMPLETED");
+    } else {
+        append_native_trace("NATIVE_MULTIMODAL_PROJECTOR_NOT_CONFIGURED");
+    }
     set_android_cache_model_key(stable_model_path, g_context_length);
-    checkpoint("NATIVE_LOAD_COMPLETED"); return 0;
+    checkpoint("NATIVE_LOAD_COMPLETED");
+    env->ReleaseStringUTFChars(jpath, path);
+    return 0;
 }
 
 extern "C" JNIEXPORT void JNICALL
