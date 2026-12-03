@@ -137,9 +137,10 @@ fun DinaAgentScreen(context: Context) {
         Text(if (modelPath.isBlank()) "مدلی انتخاب نشده" else "Model: ${File(modelPath).name}")
         Text(if (mmprojPath.isBlank()) "Vision projector: انتخاب نشده" else "mmproj: ${File(mmprojPath).name}")
         Text(message)
-        Spacer(Modifier.height(8.dp))
+        Divider(Modifier.padding(vertical = 8.dp))
         Text("درخواست جدید", style = MaterialTheme.typography.subtitle1)
-        OutlinedTextField(request, { request = it }, Modifier.fillMaxWidth(), minLines = 2, label = { Text("پیام متنی؛ در صورت نیاز عکس هم پیوست کن") })
+        OutlinedTextField(request, { request = it }, Modifier.fillMaxWidth(), minLines = 2,
+            label = { Text("پیام متنی؛ در صورت نیاز عکس هم پیوست کن") })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             OutlinedButton(onClick = { imagePicker.launch(arrayOf("image/*")) }, enabled = !busy) { Text("پیوست عکس") }
             if (imagePath != null) {
@@ -150,24 +151,15 @@ fun DinaAgentScreen(context: Context) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 if (request.isNotBlank()) {
-                    if (imagePath != null && mmprojPath.isBlank()) { message = "برای پردازش عکس باید مدل Vision و فایل mmproj را انتخاب کنی."; return@Button }
+                    if (imagePath != null && mmprojPath.isBlank()) {
+                        message = "برای پردازش عکس باید مدل Vision و فایل mmproj را انتخاب کنی."
+                        logs.warn("درخواست تصویری ثبت نشد؛ mmproj انتخاب نشده")
+                        return@Button
+                    }
                     val task = queue.enqueue(request, imagePath)
                     selectedId = task.id
                     request = ""
                     imagePath = null
-                    message = "درخواست به صف اضافه شد."
-                }
-            }, enabled = request.isNotBlank()) { Text("افزودن به صف") }
-        Divider(Modifier.padding(vertical = 8.dp))
-        Text("درخواست جدید", style = MaterialTheme.typography.subtitle1)
-        OutlinedTextField(request, { request = it }, Modifier.fillMaxWidth(), minLines = 2,
-            label = { Text("مثلاً: برای آقای فلانی فاکتور محصول A بساز و ارسال کن") })
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
-                if (request.isNotBlank()) {
-                    val task = queue.enqueue(request)
-                    selectedId = task.id
-                    request = ""
                     message = "درخواست به صف اضافه شد."
                 }
             }, enabled = request.isNotBlank()) { Text("افزودن به صف") }
@@ -179,16 +171,44 @@ fun DinaAgentScreen(context: Context) {
                 }
                 busy = true
                 scope.launch {
-                    try {
-                        queue.runPending()
-                        message = "پردازش صف تمام شد."
-                    } catch (t: Throwable) {
-                        message = "خطای صف: ${t.message}"
-                        logs.error("خطای خارج از انتظار هنگام اجرای صف", t)
-                    } finally { busy = false }
+                    try { queue.runPending(); message = "پردازش صف تمام شد." }
+                    catch (t: Throwable) { message = "خطای صف: ${t.message}"; logs.error("خطای خارج از انتظار هنگام اجرای صف", t) }
+                    finally { busy = false }
                 }
             }, enabled = !busy && tasks.any { it.status == TaskStatus.PENDING }) { Text("اجرای صف") }
         }
+        Divider(Modifier.padding(vertical = 8.dp))
+        Text("صف وظایف (${tasks.size})", style = MaterialTheme.typography.subtitle1)
+        LazyColumn(Modifier.weight(1f)) {
+            items(tasks, key = { it.id }) { task ->
+                Surface(
+                    Modifier.fillMaxWidth().padding(vertical = 3.dp).clickable { selectedId = task.id },
+                    color = if (task.id == selected?.id) MaterialTheme.colors.primary.copy(alpha = 0.1f)
+                    else MaterialTheme.colors.surface, elevation = 1.dp
+                ) {
+                    Column(Modifier.padding(8.dp)) {
+                        Text(task.request)
+                        Text("وضعیت: ${task.status}${if (task.imagePath != null) " | دارای تصویر" else ""}", style = MaterialTheme.typography.caption)
+                    }
+                }
+            }
+        }
+        Divider(Modifier.padding(vertical = 6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("گزارش کامل", style = MaterialTheme.typography.subtitle1)
+            Button(
+                onClick = {
+                    copyToClipboard(context, "گزارش نتیجه Dina", selected?.report.orEmpty())
+                    message = "گزارش در کلیپ‌بورد کپی شد."
+                    logs.info("گزارش وظیفه انتخاب‌شده کپی شد")
+                },
+                enabled = !selected?.report.isNullOrBlank()
+            ) { Text("کپی گزارش نتیجه") }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            Text(selected?.report?.ifBlank { "هنوز گزارشی برای این کار ثبت نشده." } ?: "صف خالی است.")
+        }
+    }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
         Divider(Modifier.padding(vertical = 8.dp))
         Text("صف وظایف (${tasks.size})", style = MaterialTheme.typography.subtitle1)
