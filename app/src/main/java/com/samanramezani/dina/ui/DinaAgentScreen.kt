@@ -115,30 +115,49 @@ fun DinaAgentScreen(context: Context) {
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) }, enabled = !busy) {
-                Text("انتخاب GGUF")
-            }
+            Button(onClick = { modelPicker.launch(arrayOf("application/octet-stream", "*/*")) }, enabled = !busy) { Text("انتخاب مدل GGUF") }
+            Button(onClick = { projectorPicker.launch(arrayOf("application/octet-stream", "*/*")) }, enabled = !busy) { Text("انتخاب mmproj") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 val file = File(modelPath)
-                if (!file.isFile) {
-                    message = "ابتدا مدل را انتخاب کن."
-                    logs.warn("درخواست بارگذاری رد شد؛ فایل مدل موجود نیست")
-                    return@Button
-                }
+                if (!file.isFile) { message = "ابتدا مدل را انتخاب کن."; logs.warn("مدل موجود نیست"); return@Button }
+                val projector = mmprojPath.takeIf { it.isNotBlank() }?.let(::File)
+                if (projector != null && !projector.isFile) { message = "فایل mmproj پیدا نشد."; return@Button }
                 busy = true
                 scope.launch {
                     try {
-                        engine.loadModel(file, 8192)
-                        message = "مدل بارگذاری شد — CPU / 8192 context"
-                    } catch (t: Throwable) {
-                        message = "خطای بارگذاری: ${t.message}"
-                        logs.error("بارگذاری مدل ناموفق بود", t)
-                    } finally { busy = false }
+                        engine.loadModel(file, projector, 8192)
+                        message = if (projector != null) "مدل Vision بارگذاری شد — CPU / 8192 context" else "مدل متنی بارگذاری شد — CPU / 8192 context"
+                    } catch (t: Throwable) { message = "خطای بارگذاری: ${t.message}"; logs.error("بارگذاری مدل ناموفق بود", t) }
+                    finally { busy = false }
                 }
             }, enabled = !busy && modelPath.isNotBlank()) { Text("بارگذاری CPU") }
         }
         Text(if (modelPath.isBlank()) "مدلی انتخاب نشده" else "Model: ${File(modelPath).name}")
+        Text(if (mmprojPath.isBlank()) "Vision projector: انتخاب نشده" else "mmproj: ${File(mmprojPath).name}")
         Text(message)
+        Spacer(Modifier.height(8.dp))
+        Text("درخواست جدید", style = MaterialTheme.typography.subtitle1)
+        OutlinedTextField(request, { request = it }, Modifier.fillMaxWidth(), minLines = 2, label = { Text("پیام متنی؛ در صورت نیاز عکس هم پیوست کن") })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            OutlinedButton(onClick = { imagePicker.launch(arrayOf("image/*")) }, enabled = !busy) { Text("پیوست عکس") }
+            if (imagePath != null) {
+                Text(File(imagePath!!).name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.caption)
+                TextButton(onClick = { imagePath = null }) { Text("حذف عکس") }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                if (request.isNotBlank()) {
+                    if (imagePath != null && mmprojPath.isBlank()) { message = "برای پردازش عکس باید مدل Vision و فایل mmproj را انتخاب کنی."; return@Button }
+                    val task = queue.enqueue(request, imagePath)
+                    selectedId = task.id
+                    request = ""
+                    imagePath = null
+                    message = "درخواست به صف اضافه شد."
+                }
+            }, enabled = request.isNotBlank()) { Text("افزودن به صف") }
         Divider(Modifier.padding(vertical = 8.dp))
         Text("درخواست جدید", style = MaterialTheme.typography.subtitle1)
         OutlinedTextField(request, { request = it }, Modifier.fillMaxWidth(), minLines = 2,
@@ -182,7 +201,7 @@ fun DinaAgentScreen(context: Context) {
                 ) {
                     Column(Modifier.padding(8.dp)) {
                         Text(task.request)
-                        Text("وضعیت: ${task.status}", style = MaterialTheme.typography.caption)
+                        Text("وضعیت: ${task.status}${if (task.imagePath != null) " | دارای تصویر" else ""}", style = MaterialTheme.typography.caption)
                     }
                 }
             }
