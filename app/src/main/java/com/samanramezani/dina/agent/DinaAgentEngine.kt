@@ -10,6 +10,9 @@ import org.json.JSONObject
 import java.io.File
 
 class DinaAgentEngine(private val logs: AgentLogStore) {
+    private companion object {
+        const val MAX_OUTPUT_TOKENS = 1024
+    }
     @Volatile private var loaded = false
     @Volatile private var loadedPath: String? = null
     @Volatile private var loadedMmprojPath: String? = null
@@ -70,8 +73,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val raw = try {
             withContext(Dispatchers.IO) {
                 val output = StringBuilder()
-                logs.info("ارسال prompt به موتور llama.cpp؛ حداکثر خروجی=640 توکن")
-                NativeLlamaCpp.generate(prompt, 640, 0.1f, 40, 0.9f, 0.05f,
+                logs.info("ارسال prompt به موتور llama.cpp؛ حداکثر خروجی=$MAX_OUTPUT_TOKENS توکن")
+                NativeLlamaCpp.generate(prompt, MAX_OUTPUT_TOKENS, 0.1f, 40, 0.9f, 0.05f,
                     onStats = { generationStats = it }, imagePath = imageFile?.absolutePath).collect { output.append(it) }
                 val stats = generationStats
                 if (stats != null) {
