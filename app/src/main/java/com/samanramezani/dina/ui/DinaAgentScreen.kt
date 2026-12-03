@@ -3,6 +3,7 @@ package com.samanramezani.dina.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -92,7 +93,7 @@ fun DinaAgentScreen(context: Context) {
             logs.info("انتخاب تصویر برای پیوست به درخواست")
             scope.launch {
                 try {
-                    val file = withContext(Dispatchers.IO) { importImage(context, uri) }
+                    val file = withContext(Dispatchers.IO) { importImage(context, uri, logs) }
                     imagePath = file.absolutePath
                     message = "تصویر آماده پیوست است: ${file.name}"
                     logs.info("تصویر آماده شد: ${file.name} | size=${file.length()} bytes")
@@ -296,7 +297,7 @@ private fun importGguf(context: Context, uri: Uri, folder: String): File {
     return target
 }
 
-private fun importImage(context: Context, uri: Uri): File {
+private fun importImage(context: Context, uri: Uri, logs: AgentLogStore): File {
     val type = context.contentResolver.getType(uri).orEmpty()
     require(type.startsWith("image/")) { "فایل انتخاب‌شده تصویر نیست." }
     val dir = File(context.filesDir, "images").apply { mkdirs() }
@@ -307,22 +308,46 @@ private fun importImage(context: Context, uri: Uri): File {
         temp.outputStream().use { output -> input.copyTo(output, 256 * 1024) }
     }
     require(temp.length() > 0) { "فایل تصویر خالی است." }
+
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(temp.absolutePath, bounds)
-    require(bounds.outWidth > 0 && bounds.outHeight > 0) { "فرمت تصویر در Android قابل decode نیست." }
+    val originalWidth = bounds.outWidth
+    val originalHeight = bounds.outHeight
+    require(originalWidth > 0 && originalHeight > 0) { "فرمت تصویر در Android قابل decode نیست." }
+
+    // Decode at the highest practical resolution near the 1920px target.
+    // The old loop rounded inSampleSize up to the next power of two and could
+    // turn a 4032px photo into ~1008px. This loop only downsamples when the
+    // next power-of-two step still leaves at least the target resolution.
+    val maxOriginalDimension = maxOf(originalWidth, originalHeight)
+    val maxDimension = 1920
     var sample = 1
-    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+    while (maxOriginalDimension / (sample * 2) >= maxDimension) sample *= 2
     val options = BitmapFactory.Options().apply { inSampleSize = sample }
-    val bitmap = BitmapFactory.decodeFile(temp.absolutePath, options)
+    val decoded = BitmapFactory.decodeFile(temp.absolutePath, options)
         ?: run { temp.delete(); error("Decode تصویر ناموفق بود.") }
-    val target = File(dir, "${UUID.randomUUID()}.jpg")
+
+    val scale = minOf(1f, maxDimension.toFloat() / maxOf(decoded.width, decoded.height))
+    val outputWidth = (decoded.width * scale).toInt().coerceAtLeast(1)
+    val outputHeight = (decoded.height * scale).toInt().coerceAtLeast(1)
+    val processed = if (outputWidth != decoded.width || outputHeight != decoded.height) {
+        Bitmap.createScaledBitmap(decoded, outputWidth, outputHeight, true)
+    } else decoded
+
+    val losslessPng = type.equals("image/png", ignoreCase = true)
+    val target = File(dir, "${UUID.randomUUID()}.${if (losslessPng) "png" else "jpg"}")
     try {
         FileOutputStream(target).use { output ->
-            check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, output)) { "تبدیل تصویر به JPEG ناموفق بود." }
+            val format = if (losslessPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+            val quality = if (losslessPng) 100 else 95
+            check(processed.compress(format, quality, output)) { "تبدیل تصویر ناموفق بود." }
             output.flush()
         }
+        check(target.isFile && target.length() > 0) { "فایل تصویر خروجی معتبر نیست." }
+        logs.info("IMAGE_IMPORT_OK mime=$type original=${originalWidth}x${originalHeight} decoded=${decoded.width}x${decoded.height} final=${processed.width}x${processed.height} sample=$sample format=${if (losslessPng) "PNG" else "JPEG"} quality=${if (losslessPng) "lossless" else "95"} sourceBytes=${temp.length()} outputBytes=${target.length()}")
     } finally {
-        bitmap.recycle()
+        if (processed !== decoded) processed.recycle()
+        decoded.recycle()
         temp.delete()
     }
     return target
