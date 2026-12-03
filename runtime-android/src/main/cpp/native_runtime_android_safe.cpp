@@ -5,6 +5,7 @@
 #include "sampling.h"
 #include "speculative.h"
 #include <vector>
+#include <memory>
 #include <cstdint>
 #include <algorithm>
 #include <cstddef>
