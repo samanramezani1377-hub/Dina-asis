@@ -278,9 +278,10 @@ private fun displayName(context: Context, uri: Uri): String {
 }
 
 private fun importGguf(context: Context, uri: Uri, folder: String): File {
-    val dir = File(context.filesDir, folder).apply { mkdirs() }
+    val root = File(context.filesDir, folder).apply { mkdirs() }
+    val dir = File(root, UUID.randomUUID().toString()).apply { mkdirs() }
     val original = displayName(context, uri).replace(Regex("[^A-Za-z0-9._-]"), "_")
-    val target = File(dir, "${UUID.randomUUID()}_${original}")
+    val target = File(dir, original)
     val temp = File(dir, target.name + ".part")
     context.contentResolver.openInputStream(uri).use { input ->
         requireNotNull(input) { "فایل قابل خواندن نیست." }
