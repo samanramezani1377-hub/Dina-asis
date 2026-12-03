@@ -190,7 +190,6 @@ send_invoice را فقط وقتی اضافه کن که کاربر صریحاً �
         append("\n{{DINA_IMAGE}}")
         append("<|im_end|>\n<|im_start|>assistant\n<|channel|>final\n")
     }
-    }
 
     private fun report(request: String, raw: String, plan: AgentPlan, steps: List<JSONObject>, status: String, performance: JSONObject) =
         JSONObject().put("report_type", "DINA_AGENT_TEST_REPORT").put("status", status).put("request", request)
