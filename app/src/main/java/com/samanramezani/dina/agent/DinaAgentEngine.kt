@@ -100,6 +100,9 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("decode_ms", stats?.decodeMs ?: JSONObject.NULL)
             .put("generation_tokens_per_second", totalTps ?: JSONObject.NULL)
             .put("decode_tokens_per_second", decodeTps ?: JSONObject.NULL)
+            .put("image_attached", imageFile != null)
+            .put("image_file_size_bytes", imageFile?.length() ?: JSONObject.NULL)
+            .put("input_tokens_exclude_vision_embeddings", imageFile != null)
 
         if (imageQuestionOnly) {
             logs.info("پاسخ بینایی تولید شد؛ خروجی=${raw.length} نویسه")
