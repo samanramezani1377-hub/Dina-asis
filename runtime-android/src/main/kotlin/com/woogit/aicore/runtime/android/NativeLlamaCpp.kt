@@ -128,7 +128,7 @@ object NativeLlamaCpp {
 
     fun countTokens(prompt: String): Int = nativeCountTokens(prompt)
 
-    fun generate(prompt: String, imagePath: String? = null, maxTokens: Int, temperature: Float, topK: Int, topP: Float, minP: Float, cachePrefixTokens: Int = 0, continuationPrefixTokens: Int = 0, onStats: ((NativeGenerationStats) -> Unit)? = null): Flow<String> = callbackFlow {
+    fun generate(prompt: String, maxTokens: Int, temperature: Float, topK: Int, topP: Float, minP: Float, cachePrefixTokens: Int = 0, continuationPrefixTokens: Int = 0, onStats: ((NativeGenerationStats) -> Unit)? = null, imagePath: String? = null): Flow<String> = callbackFlow {
         val listener = object : TokenListener {
             override fun onToken(token: String) {
                 // JNI callbacks are synchronous and cannot suspend. The default callbackFlow
