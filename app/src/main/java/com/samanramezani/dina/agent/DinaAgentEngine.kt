@@ -12,9 +12,11 @@ import java.io.File
 class DinaAgentEngine(private val logs: AgentLogStore) {
     @Volatile private var loaded = false
     @Volatile private var loadedPath: String? = null
+    @Volatile private var loadedMmprojPath: String? = null
 
     fun isLoaded() = loaded
     fun loadedModelPath() = loadedPath
+    fun isVisionReady() = loaded && loadedMmprojPath != null
 
     suspend fun loadModel(file: File, contextLength: Int = 8192, mmprojFile: File? = null) = withContext(Dispatchers.IO) {
         logs.info("بررسی فایل مدل: ${file.name} | حجم=${file.length()} بایت")
@@ -26,10 +28,13 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             val result = NativeLlamaCpp.load(file.absolutePath, contextLength, 0, mmprojFile?.absolutePath)
             check(result == 0) { "بارگذاری مدل ناموفق بود؛ کد Native: $result" }
             loadedPath = file.absolutePath
+            loadedMmprojPath = mmprojFile?.absolutePath
             loaded = true
             logs.info("بارگذاری مدل موفق بود؛ زمان=${System.currentTimeMillis() - started}ms | context=$contextLength")
         } catch (t: Throwable) {
             loaded = false
+            loadedPath = null
+            loadedMmprojPath = null
             logs.error("خطا در بارگذاری مدل", t)
             throw t
         }
@@ -40,6 +45,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         NativeLlamaCpp.unload()
         loaded = false
         loadedPath = null
+        loadedMmprojPath = null
         logs.info("مدل آزاد شد")
     }
 
