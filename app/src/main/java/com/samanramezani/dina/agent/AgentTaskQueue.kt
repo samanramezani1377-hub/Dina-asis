@@ -70,7 +70,7 @@ class AgentTaskQueue(context: Context, private val engine: DinaAgentEngine, priv
             val array = JSONArray()
             mutable.value.forEach { t ->
                 array.put(JSONObject().put("id", t.id).put("request", t.request).put("status", t.status.name)
-                    .put("createdAt", t.createdAt).put("report", t.report).put("imagePath", t.imagePath))
+                    .put("createdAt", t.createdAt).put("report", t.report).put("imagePath", t.imagePath ?: JSONObject.NULL))
             }
             app.getSharedPreferences("dina_agent_test", Context.MODE_PRIVATE).edit()
                 .putString("task_queue", array.toString()).apply()
@@ -88,7 +88,7 @@ class AgentTaskQueue(context: Context, private val engine: DinaAgentEngine, priv
                     .getOrDefault(TaskStatus.PENDING)
                 AgentTask(o.getString("id"), o.getString("request"),
                     if (status == TaskStatus.RUNNING) TaskStatus.PENDING else status,
-                    o.optString("report"), o.optLong("createdAt"), o.optString("imagePath").takeIf { it.isNotBlank() })
+                    o.optString("report"), o.optLong("createdAt"), if (o.isNull("imagePath")) null else o.optString("imagePath").takeIf { it.isNotBlank() })
             }
             logs.info("صف قبلی بازیابی شد؛ تعداد وظایف=${mutable.value.size}")
         }.onFailure { logs.error("خطا در بازیابی صف وظایف", it) }
