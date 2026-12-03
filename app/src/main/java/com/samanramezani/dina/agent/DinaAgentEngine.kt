@@ -204,26 +204,26 @@ send_invoice را فقط وقتی اضافه کن که کاربر صریحاً �
     }
 
     private fun buildLiquidPrompt(request: String, hasImage: Boolean) = buildString {
-        append("<|im_start|>system\\n")
+        append("<|im_start|>system\n")
         append("""تو موتور برنامه‌ریز یک دستیار حسابداری آزمایشی هستی، نه چت‌بات.
 فقط یک شیء JSON معتبر برگردان؛ هیچ متن یا Markdown بیرون JSON ننویس.
 ابزارهای مجاز: find_customer, find_product, calculate_total, create_invoice, confirm_invoice, send_invoice.
 برای درخواست ساخت فاکتور، پنج مرحله find_customer، find_product، calculate_total، create_invoice و confirm_invoice را به همین ترتیب بساز.
 اگر اطلاعات مشتری، محصول یا مبلغ ناقص است needs_clarification=true و steps=[] برگردان.
 send_invoice را فقط با درخواست صریح ارسال اضافه کن. همه عملیات شبیه‌سازی هستند.""".trimIndent())
-        append("<|im_end|>\\n<|im_start|>user\\n")
+        append("<|im_end|>\n<|im_start|>user\n")
         append(request.trim())
-        if (hasImage) append("\\n{{DINA_IMAGE}}")
-        append("<|im_end|>\\n<|im_start|>assistant\\n<think>")
+        if (hasImage) append("\n{{DINA_IMAGE}}")
+        append("<|im_end|>\n<|im_start|>assistant\n<think>")
     }
 
     private fun buildLiquidVisionPrompt(request: String) = buildString {
-        append("<|im_start|>system\\n")
-        append("به فارسی به پیام کاربر و تصویر پیوست‌شده پاسخ بده. متن، جدول، فاکتور و اشیای قابل مشاهده را دقیق توصیف کن. اگر چیزی خوانا نیست حدس نزن. پاسخ طبیعی و مستقیم باشد.\\n")
-        append("<|im_end|>\\n<|im_start|>user\\n")
+        append("<|im_start|>system\n")
+        append("به فارسی به پیام کاربر و تصویر پیوست‌شده پاسخ بده. متن، جدول، فاکتور و اشیای قابل مشاهده را دقیق توصیف کن. اگر چیزی خوانا نیست حدس نزن. پاسخ طبیعی و مستقیم باشد.\n")
+        append("<|im_end|>\n<|im_start|>user\n")
         append(request.trim())
-        append("\\n{{DINA_IMAGE}}")
-        append("<|im_end|>\\n<|im_start|>assistant\\n<think>")
+        append("\n{{DINA_IMAGE}}")
+        append("<|im_end|>\n<|im_start|>assistant\n<think>")
     }
     private fun report(request: String, raw: String, plan: AgentPlan, steps: List<JSONObject>, status: String, performance: JSONObject) =
         JSONObject().put("report_type", "DINA_AGENT_TEST_REPORT").put("status", status).put("request", request)
