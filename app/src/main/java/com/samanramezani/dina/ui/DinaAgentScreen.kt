@@ -209,39 +209,6 @@ fun DinaAgentScreen(context: Context) {
             Text(selected?.report?.ifBlank { "هنوز گزارشی برای این کار ثبت نشده." } ?: "صف خالی است.")
         }
     }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
-        Divider(Modifier.padding(vertical = 8.dp))
-        Text("صف وظایف (${tasks.size})", style = MaterialTheme.typography.subtitle1)
-        LazyColumn(Modifier.weight(1f)) {
-            items(tasks, key = { it.id }) { task ->
-                Surface(
-                    Modifier.fillMaxWidth().padding(vertical = 3.dp).clickable { selectedId = task.id },
-                    color = if (task.id == selected?.id) MaterialTheme.colors.primary.copy(alpha = 0.1f)
-                    else MaterialTheme.colors.surface, elevation = 1.dp
-                ) {
-                    Column(Modifier.padding(8.dp)) {
-                        Text(task.request)
-                        Text("وضعیت: ${task.status}${if (task.imagePath != null) " | دارای تصویر" else ""}", style = MaterialTheme.typography.caption)
-                    }
-                }
-            }
-        }
-        Divider(Modifier.padding(vertical = 6.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("گزارش کامل", style = MaterialTheme.typography.subtitle1)
-            Button(
-                onClick = {
-                    copyToClipboard(context, "گزارش نتیجه Dina", selected?.report.orEmpty())
-                    message = "گزارش در کلیپ‌بورد کپی شد."
-                    logs.info("گزارش وظیفه انتخاب‌شده کپی شد")
-                },
-                enabled = !selected?.report.isNullOrBlank()
-            ) { Text("کپی گزارش نتیجه") }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            Text(selected?.report?.ifBlank { "هنوز گزارشی برای این کار ثبت نشده." } ?: "صف خالی است.")
-        }
-    }
 }
 
 @Composable
