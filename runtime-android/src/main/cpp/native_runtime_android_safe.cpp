@@ -927,9 +927,17 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
         image_path = image;
         env->ReleaseStringUTFChars(jimagepath, image);
         if (!g_mtmd || image_path.empty()) {
-            append_native_trace("NATIVE_MULTIMODAL_REJECTED reason=vision_projector_not_loaded");
+            append_native_trace("NATIVE_MULTIMODAL_REJECTED reason=vision_projector_not_loaded_or_empty_path");
             return 13;
         }
+        struct stat image_stat {};
+        if (::stat(image_path.c_str(), &image_stat) != 0 ||
+            !S_ISREG(image_stat.st_mode) || image_stat.st_size <= 0) {
+            append_native_trace("NATIVE_MULTIMODAL_REJECTED reason=image_file_missing_or_empty");
+            return 15;
+        }
+        append_native_trace((std::string("NATIVE_MULTIMODAL_IMAGE_HANDOFF_OK bytes=") +
+            std::to_string(static_cast<long long>(image_stat.st_size))).c_str());
         const std::string placeholder = "{{DINA_IMAGE}}";
         const size_t marker_pos = prompt_text.find(placeholder);
         if (marker_pos == std::string::npos) {
