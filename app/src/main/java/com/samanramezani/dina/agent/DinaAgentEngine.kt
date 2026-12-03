@@ -16,13 +16,14 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     fun isLoaded() = loaded
     fun loadedModelPath() = loadedPath
 
-    suspend fun loadModel(file: File, contextLength: Int = 8192) = withContext(Dispatchers.IO) {
+    suspend fun loadModel(file: File, mmprojFile: File? = null, contextLength: Int = 8192) = withContext(Dispatchers.IO) {
         logs.info("بررسی فایل مدل: ${file.name} | حجم=${file.length()} بایت")
         require(file.isFile && file.canRead()) { "فایل GGUF قابل خواندن نیست." }
-        logs.info("شروع بارگذاری مدل با CPU-only و GPU Layers=0")
+        logs.info("شروع بارگذاری مدل با CPU-only و GPU Layers=0 | visionProjector=${mmprojFile?.name ?: "none"}")
         val started = System.currentTimeMillis()
         try {
-            val result = NativeLlamaCpp.load(file.absolutePath, contextLength, 0, null)
+            if (mmprojFile != null) require(mmprojFile.isFile && mmprojFile.canRead()) { "فایل mmproj قابل خواندن نیست." }
+            val result = NativeLlamaCpp.load(file.absolutePath, contextLength, 0, mmprojFile?.absolutePath)
             check(result == 0) { "بارگذاری مدل ناموفق بود؛ کد Native: $result" }
             loadedPath = file.absolutePath
             loaded = true
@@ -42,12 +43,15 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         logs.info("مدل آزاد شد")
     }
 
-    suspend fun executeRequest(request: String): String {
+    suspend fun executeRequest(request: String, imageFile: File? = null): String {
         check(loaded) { "ابتدا مدل GGUF را بارگذاری کن." }
         require(request.isNotBlank())
+        if (imageFile != null) require(imageFile.isFile && imageFile.canRead()) { "فایل تصویر وظیفه موجود یا قابل خواندن نیست: ${imageFile.name}" }
+        val imageQuestionOnly = imageFile != null && !request.contains("فاکتور") && !request.contains("صورتحساب")
+        if (imageFile != null) logs.info("درخواست چندوجهی؛ تصویر=${imageFile.name} | نوع=${if (imageQuestionOnly) "پرسش تصویری" else "برنامه‌ریزی حسابداری همراه تصویر"}")
         logs.info("شروع پردازش درخواست؛ طول متن=${request.length} نویسه")
         val started = System.currentTimeMillis()
-        val prompt = buildPrompt(request)
+        val prompt = if (imageQuestionOnly) buildVisionPrompt(request) else buildPrompt(request, imageFile != null)
         val promptTokens = runCatching { NativeLlamaCpp.countTokens(prompt) }.getOrDefault(-1)
         logs.info("توکن‌سازی prompt؛ توکن ورودی=${if (promptTokens >= 0) promptTokens else "نامشخص"}")
         var generationStats: NativeGenerationStats? = null
@@ -55,7 +59,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             withContext(Dispatchers.IO) {
                 val output = StringBuilder()
                 logs.info("ارسال prompt به موتور llama.cpp؛ حداکثر خروجی=640 توکن")
-                NativeLlamaCpp.generate(prompt, 640, 0.1f, 40, 0.9f, 0.05f,
+                NativeLlamaCpp.generate(prompt, imageFile?.absolutePath, 640, 0.1f, 40, 0.9f, 0.05f,
                     onStats = { generationStats = it }).collect { output.append(it) }
                 val stats = generationStats
                 if (stats != null) {
@@ -84,6 +88,24 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("decode_ms", stats?.decodeMs ?: JSONObject.NULL)
             .put("generation_tokens_per_second", totalTps ?: JSONObject.NULL)
             .put("decode_tokens_per_second", decodeTps ?: JSONObject.NULL)
+
+        if (imageQuestionOnly) {
+            logs.info("پاسخ بینایی تولید شد؛ خروجی=${raw.length} نویسه")
+            return JSONObject()
+                .put("report_type", "DINA_MULTIMODAL_TEST_REPORT")
+                .put("status", "COMPLETED")
+                .put("request", request)
+                .put("response", raw.trim())
+                .put("image_attached", true)
+                .put("image_file_name", imageFile?.name ?: JSONObject.NULL)
+                .put("performance", performance)
+                .put("model", loadedPath?.substringAfterLast('/') ?: "Liquid LFM3-VL")
+                .put("runtime", "llama.cpp + libmtmd")
+                .put("execution_backend", "CPU")
+                .put("simulation_only", true)
+                .put("real_accounting_system_touched", false)
+                .put("generated_at_epoch_ms", System.currentTimeMillis()).toString(2)
+        }
 
         val plan = try {
             AgentPlanParser.parse(raw).also {
@@ -137,7 +159,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         return report(request, raw, plan, results, status, performance)
     }
 
-    private fun buildPrompt(request: String) = buildString {
+    private fun buildPrompt(request: String, hasImage: Boolean = false) = buildString {
         append("<|im_start|>system\n")
         append("""تو موتور برنامه‌ریز یک دستیار حسابداری آزمایشی هستی، نه چت‌بات.
 فقط یک شیء JSON معتبر برگردان؛ هیچ متن یا Markdown بیرون JSON ننویس.
@@ -156,7 +178,18 @@ send_invoice را فقط وقتی اضافه کن که کاربر صریحاً �
 همه عملیات فقط شبیه‌سازی هستند و هیچ سیستم واقعی یا پیام‌رسانی فراخوانی نمی‌شود.""".trimIndent())
         append("<|im_end|>\n<|im_start|>user\n")
         append(request.trim())
+        if (hasImage) append("\n{{DINA_IMAGE}}")
         append("<|im_end|>\n<|im_start|>assistant\n<|channel|>final\n")
+    }
+
+    private fun buildVisionPrompt(request: String) = buildString {
+        append("<|im_start|>system\n")
+        append("به فارسی به پیام کاربر و تصویر پیوست‌شده پاسخ بده. تصویر را واقعاً بررسی کن؛ اگر متن، جدول، فاکتور یا شیء دیده می‌شود جزئیات قابل مشاهده را استخراج کن. اگر چیزی خوانا نیست حدس نزن و عدم قطعیت را بگو. پاسخ را طبیعی و مستقیم بنویس و JSON یا ابزار حسابداری تولید نکن.\n")
+        append("<|im_end|>\n<|im_start|>user\n")
+        append(request.trim())
+        append("\n{{DINA_IMAGE}}")
+        append("<|im_end|>\n<|im_start|>assistant\n<|channel|>final\n")
+    }
     }
 
     private fun report(request: String, raw: String, plan: AgentPlan, steps: List<JSONObject>, status: String, performance: JSONObject) =
