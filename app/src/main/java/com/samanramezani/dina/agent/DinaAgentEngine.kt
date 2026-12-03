@@ -120,7 +120,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         }
 
         val plan = try {
-            AgentPlanParser.parse(raw).also {
+            AgentPlanParser.parse(if (loadedLiquidModel) raw.substringAfter("</think>", raw) else raw).also {
                 logs.info("برنامه مدل تجزیه شد؛ تعداد مراحل=${it.steps.size} | نیاز به اطلاعات بیشتر=${it.needsClarification}")
             }
         } catch (t: Throwable) {
