@@ -16,7 +16,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     fun isLoaded() = loaded
     fun loadedModelPath() = loadedPath
 
-    suspend fun loadModel(file: File, mmprojFile: File? = null, contextLength: Int = 8192) = withContext(Dispatchers.IO) {
+    suspend fun loadModel(file: File, contextLength: Int = 8192, mmprojFile: File? = null) = withContext(Dispatchers.IO) {
         logs.info("بررسی فایل مدل: ${file.name} | حجم=${file.length()} بایت")
         require(file.isFile && file.canRead()) { "فایل GGUF قابل خواندن نیست." }
         logs.info("شروع بارگذاری مدل با CPU-only و GPU Layers=0 | visionProjector=${mmprojFile?.name ?: "none"}")
