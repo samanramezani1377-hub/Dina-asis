@@ -3,7 +3,7 @@ on:
  push:
   branches: [main, agent-assistant-prototype, "feature/liquid-vl-image-testing"]
  pull_request:
-  branches: [main]
+  branches: [main, agent-assistant-prototype]
  workflow_dispatch:
 jobs:
  verify:
