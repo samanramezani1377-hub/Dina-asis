@@ -127,7 +127,7 @@ fun DinaAgentScreen(context: Context) {
                 busy = true
                 scope.launch {
                     try {
-                        engine.loadModel(file, projector, 8192)
+                        engine.loadModel(file, 8192, projector)
                         message = if (projector != null) "مدل Vision بارگذاری شد — CPU / 8192 context" else "مدل متنی بارگذاری شد — CPU / 8192 context"
                     } catch (t: Throwable) { message = "خطای بارگذاری: ${t.message}"; logs.error("بارگذاری مدل ناموفق بود", t) }
                     finally { busy = false }
