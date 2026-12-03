@@ -16,9 +16,9 @@ class AgentTaskQueue(context: Context, private val engine: DinaAgentEngine, priv
     val tasks: StateFlow<List<AgentTask>> = mutable
     private val reports = File(app.filesDir, "agent-reports").apply { mkdirs() }
 
-    fun enqueue(request: String): AgentTask {
+    fun enqueue(request: String, imagePath: String? = null): AgentTask {
         require(request.isNotBlank())
-        val task = AgentTask(request = request.trim())
+        val task = AgentTask(request = request.trim(), imagePath = imagePath)
         mutable.value = mutable.value + task
         persist()
         logs.info("وظیفه جدید به صف اضافه شد؛ id=${task.id}")
@@ -32,7 +32,7 @@ class AgentTaskQueue(context: Context, private val engine: DinaAgentEngine, priv
             logs.info("شروع وظیفه ${index + 1}/${pending.size}؛ id=${task.id}")
             update(task.id) { it.copy(status = TaskStatus.RUNNING) }
             try {
-                val report = engine.executeRequest(task.request)
+                val report = engine.executeRequest(task.request, task.imagePath?.let(::File))
                 val status = when (JSONObject(report).optString("status")) {
                     "NEEDS_INPUT" -> TaskStatus.NEEDS_INPUT
                     "COMPLETED" -> TaskStatus.COMPLETED
@@ -70,7 +70,7 @@ class AgentTaskQueue(context: Context, private val engine: DinaAgentEngine, priv
             val array = JSONArray()
             mutable.value.forEach { t ->
                 array.put(JSONObject().put("id", t.id).put("request", t.request).put("status", t.status.name)
-                    .put("createdAt", t.createdAt).put("report", t.report))
+                    .put("createdAt", t.createdAt).put("report", t.report).put("imagePath", t.imagePath ?: JSONObject.NULL))
             }
             app.getSharedPreferences("dina_agent_test", Context.MODE_PRIVATE).edit()
                 .putString("task_queue", array.toString()).apply()
@@ -88,7 +88,7 @@ class AgentTaskQueue(context: Context, private val engine: DinaAgentEngine, priv
                     .getOrDefault(TaskStatus.PENDING)
                 AgentTask(o.getString("id"), o.getString("request"),
                     if (status == TaskStatus.RUNNING) TaskStatus.PENDING else status,
-                    o.optString("report"), o.optLong("createdAt"))
+                    o.optString("report"), o.optLong("createdAt"), if (o.isNull("imagePath")) null else o.optString("imagePath").takeIf { it.isNotBlank() })
             }
             logs.info("صف قبلی بازیابی شد؛ تعداد وظایف=${mutable.value.size}")
         }.onFailure { logs.error("خطا در بازیابی صف وظایف", it) }

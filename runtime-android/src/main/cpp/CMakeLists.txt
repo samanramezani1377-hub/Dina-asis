@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(FetchContent)
-set(LLAMA_CPP_TAG "9871df5911a03a813518bcd623ee2eba91bf32aa" CACHE STRING "Pinned llama.cpp revision with Qwen3.x/OpenCL/Q6_K support")
+set(LLAMA_CPP_TAG "b11960" CACHE STRING "llama.cpp revision with LFM3-VL multimodal mtmd support")
 set(FETCHCONTENT_QUIET OFF)
 set(FETCHCONTENT_BASE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../.cxx/fetch-content" CACHE PATH "Stable FetchContent base directory")
 set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL "Do not update pinned FetchContent dependencies")
@@ -181,6 +181,7 @@ target_include_directories(ai_chat_runtime PRIVATE
     ${llama_cpp_SOURCE_DIR}/ggml/include
     ${llama_cpp_SOURCE_DIR}/ggml/src
     ${llama_cpp_SOURCE_DIR}/ggml/src/ggml-opencl
+    ${llama_cpp_SOURCE_DIR}/tools/mtmd
     ${opencl_headers_SOURCE_DIR}
 )
 
@@ -196,7 +197,7 @@ target_link_options(ai_chat_runtime PRIVATE
     -Wl,--strip-all
 )
 
-target_link_libraries(ai_chat_runtime PRIVATE llama llama-common ggml-opencl android log OpenCL)
+target_link_libraries(ai_chat_runtime PRIVATE llama llama-common mtmd ggml-opencl android log OpenCL)
 
 target_compile_definitions(ai_chat_runtime PRIVATE
     AI_CHAT_LLAMA_CPP_SHA="${LLAMA_CPP_TAG}"

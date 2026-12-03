@@ -8,7 +8,7 @@ android {
   ndk { abiFilters += "arm64-v8a"; debugSymbolLevel = "none" }
   externalNativeBuild { cmake {
    abiFilters += "arm64-v8a"
-   arguments += listOf("-DLLAMA_BUILD_COMMON=ON","-DLLAMA_BUILD_TESTS=OFF","-DLLAMA_BUILD_EXAMPLES=OFF","-DLLAMA_BUILD_TOOLS=OFF","-DLLAMA_BUILD_SERVER=OFF","-DLLAMA_BUILD_APP=OFF","-DLLAMA_BUILD_UI=OFF","-DLLAMA_OPENSSL=OFF","-DGGML_NATIVE=OFF","-DGGML_CPU_ARM_ARCH=armv8-a","-DGGML_CPU_KLEIDIAI=ON","-DGGML_OPENMP=ON","-DOpenMP_C_FLAGS=-fopenmp -static-openmp","-DOpenMP_CXX_FLAGS=-fopenmp -static-openmp","-DGGML_LLAMAFILE=OFF","-DGGML_OPENCL=ON","-DGGML_VULKAN=OFF","-DCMAKE_BUILD_TYPE=Release")
+   arguments += listOf("-DLLAMA_BUILD_COMMON=ON","-DLLAMA_BUILD_TESTS=OFF","-DLLAMA_BUILD_EXAMPLES=OFF","-DLLAMA_BUILD_TOOLS=OFF","-DLLAMA_BUILD_SERVER=OFF","-DLLAMA_BUILD_APP=OFF","-DLLAMA_BUILD_UI=OFF","-DLLAMA_BUILD_MTMD=ON","-DLLAMA_OPENSSL=OFF","-DGGML_NATIVE=OFF","-DGGML_CPU_ARM_ARCH=armv8-a","-DGGML_CPU_KLEIDIAI=ON","-DGGML_OPENMP=ON","-DOpenMP_C_FLAGS=-fopenmp -static-openmp","-DOpenMP_CXX_FLAGS=-fopenmp -static-openmp","-DGGML_LLAMAFILE=OFF","-DGGML_OPENCL=ON","-DGGML_VULKAN=OFF","-DCMAKE_BUILD_TYPE=Release")
   } }
  }
  externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }

@@ -41,7 +41,7 @@ object NativeLlamaCpp {
 
     /** One serialized native activation transaction. Native side owns model/context lifetime. */
     @Synchronized
-    fun load(path: String, contextLength: Int, gpuLayers: Int, draftPath: String? = null): Int {
+    fun load(path: String, contextLength: Int, gpuLayers: Int, mmprojPath: String? = null): Int {
         require(gpuLayers in 0..GPU_LAYERS_MAX) { "GPU layer preference must be between 0 and $GPU_LAYERS_MAX" }
         require(path.isNotBlank()) { "Model path must not be blank" }
         val file = File(path)
@@ -52,7 +52,7 @@ object NativeLlamaCpp {
         ensureNativeInitialized()
         Log.i(TAG, "ACTIVATION_LOAD_BEGIN ctx_len=$contextLength gpu_layers=$gpuLayers file=${file.name}")
         return try {
-            val result = nativeLoad(path, contextLength, gpuLayers, draftPath)
+            val result = nativeLoad(path, contextLength, gpuLayers, mmprojPath)
             Log.i(TAG, "ACTIVATION_LOAD_END result=$result gpu_layers=$gpuLayers")
             result
         } catch (t: Throwable) {
@@ -128,7 +128,7 @@ object NativeLlamaCpp {
 
     fun countTokens(prompt: String): Int = nativeCountTokens(prompt)
 
-    fun generate(prompt: String, maxTokens: Int, temperature: Float, topK: Int, topP: Float, minP: Float, cachePrefixTokens: Int = 0, continuationPrefixTokens: Int = 0, onStats: ((NativeGenerationStats) -> Unit)? = null): Flow<String> = callbackFlow {
+    fun generate(prompt: String, maxTokens: Int, temperature: Float, topK: Int, topP: Float, minP: Float, cachePrefixTokens: Int = 0, continuationPrefixTokens: Int = 0, onStats: ((NativeGenerationStats) -> Unit)? = null, imagePath: String? = null): Flow<String> = callbackFlow {
         val listener = object : TokenListener {
             override fun onToken(token: String) {
                 // JNI callbacks are synchronous and cannot suspend. The default callbackFlow
@@ -145,7 +145,7 @@ object NativeLlamaCpp {
             }
         }
         val worker = launch {
-            val result = nativeGenerate(prompt, maxTokens, temperature, topK, topP, minP, cachePrefixTokens, continuationPrefixTokens, listener)
+            val result = nativeGenerate(prompt, imagePath, maxTokens, temperature, topK, topP, minP, cachePrefixTokens, continuationPrefixTokens, listener)
             if (result == 0 || result == 9) close()
             else close(IllegalStateException("llama.cpp generation failed: code=$result"))
         }
@@ -174,7 +174,7 @@ object NativeLlamaCpp {
     @JvmStatic private external fun nativeInstallFatalHandlers()
     @JvmStatic private external fun nativeLoad(path: String, contextLength: Int, gpuLayers: Int, draftPath: String?): Int
     @JvmStatic private external fun nativeCountTokens(prompt: String): Int
-    @JvmStatic private external fun nativeGenerate(prompt: String, maxTokens: Int, temperature: Float, topK: Int, topP: Float, minP: Float, cachePrefixTokens: Int, continuationPrefixTokens: Int, listener: TokenListener): Int
+    @JvmStatic private external fun nativeGenerate(prompt: String, imagePath: String?, maxTokens: Int, temperature: Float, topK: Int, topP: Float, minP: Float, cachePrefixTokens: Int, continuationPrefixTokens: Int, listener: TokenListener): Int
     @JvmStatic private external fun nativeStop()
     @JvmStatic private external fun nativeUnload()
     @JvmStatic private external fun nativeRuntimeInfo(): String

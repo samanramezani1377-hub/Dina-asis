@@ -1,8 +1,11 @@
 #include "llama.h"
+#include "mtmd.h"
+#include "mtmd-helper.h"
 #include "common.h"
 #include "sampling.h"
 #include "speculative.h"
 #include <vector>
+#include <memory>
 #include <cstdint>
 #include <algorithm>
 #include <cstddef>
@@ -185,6 +188,7 @@ static void clear_android_generation_cache() {
 #include <mutex>
 
 static std::mutex g_native_runtime_mutex;
+static mtmd_context * g_mtmd = nullptr;
 static bool g_spec_requested=false;
 static bool g_spec_mtp=false;
 static std::string g_spec_draft_path;
@@ -898,6 +902,7 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
         JNIEnv * env,
         jclass,
         jstring jprompt,
+        jstring jimagepath,
         jint max_tokens,
         jfloat temperature,
         jint top_k,
@@ -912,8 +917,35 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
     if (!jprompt || !listener) { checkpoint("NATIVE_GENERATE_INVALID_ARGUMENT"); return 3; }
     const char * prompt = env->GetStringUTFChars(jprompt, nullptr);
     if (!prompt) { checkpoint("NATIVE_GENERATE_PROMPT_UTF8_FAILED"); return 3; }
-    const std::string prompt_text(prompt);
+    std::string prompt_text(prompt);
     env->ReleaseStringUTFChars(jprompt, prompt);
+    const bool has_image = jimagepath != nullptr;
+    std::string image_path;
+    if (has_image) {
+        const char * image = env->GetStringUTFChars(jimagepath, nullptr);
+        if (!image) return 3;
+        image_path = image;
+        env->ReleaseStringUTFChars(jimagepath, image);
+        if (!g_mtmd || image_path.empty()) {
+            append_native_trace("NATIVE_MULTIMODAL_REJECTED reason=vision_projector_not_loaded_or_empty_path");
+            return 13;
+        }
+        struct stat image_stat {};
+        if (::stat(image_path.c_str(), &image_stat) != 0 ||
+            !S_ISREG(image_stat.st_mode) || image_stat.st_size <= 0) {
+            append_native_trace("NATIVE_MULTIMODAL_REJECTED reason=image_file_missing_or_empty");
+            return 15;
+        }
+        append_native_trace((std::string("NATIVE_MULTIMODAL_IMAGE_HANDOFF_OK bytes=") +
+            std::to_string(static_cast<long long>(image_stat.st_size))).c_str());
+        const std::string placeholder = "{{DINA_IMAGE}}";
+        const size_t marker_pos = prompt_text.find(placeholder);
+        if (marker_pos == std::string::npos) {
+            append_native_trace("NATIVE_MULTIMODAL_REJECTED reason=image_placeholder_missing");
+            return 14;
+        }
+        prompt_text.replace(marker_pos, placeholder.size(), mtmd_default_marker());
+    }
     g_stop.store(false, std::memory_order_relaxed);
 
     if (!g_model || !g_context) {
@@ -923,8 +955,41 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
 
     const llama_vocab * vocab = llama_model_get_vocab(g_model);
     if (!vocab) { checkpoint("NATIVE_GENERATE_VOCAB_MISSING"); return 4; }
-    const int n_prompt = -llama_tokenize(vocab, prompt_text.c_str(), prompt_text.size(), nullptr, 0, true, true);
-    if (g_spec) {
+    std::unique_ptr<mtmd_bitmap, decltype(&mtmd_bitmap_free)> image_bitmap(nullptr, mtmd_bitmap_free);
+    std::unique_ptr<mtmd_input_chunks, decltype(&mtmd_input_chunks_free)> image_chunks(nullptr, mtmd_input_chunks_free);
+    int n_prompt = 0;
+    std::vector<llama_token> prompt_tokens;
+    if (has_image) {
+        const auto wrapper = mtmd_helper_bitmap_init_from_file(
+            g_mtmd, image_path.c_str(), false, mtmd_helper_init_opt_default());
+        if (!wrapper.bitmap) {
+            append_native_trace("NATIVE_MULTIMODAL_IMAGE_DECODE_FAILED");
+            return 15;
+        }
+        image_bitmap.reset(wrapper.bitmap);
+        image_chunks.reset(mtmd_input_chunks_init());
+        if (!image_chunks) return 16;
+        mtmd_input_text input_text{prompt_text.c_str(), prompt_text.size(), true, true};
+        const mtmd_bitmap * bitmap_ptr = image_bitmap.get();
+        const int32_t tokenize_result = mtmd_tokenize(g_mtmd, image_chunks.get(), &input_text, &bitmap_ptr, 1);
+        if (tokenize_result != 0) {
+            append_native_trace((std::string("NATIVE_MULTIMODAL_TOKENIZE_FAILED code=") + std::to_string(tokenize_result)).c_str());
+            return 17;
+        }
+        n_prompt = static_cast<int>(mtmd_helper_get_n_pos(image_chunks.get()));
+        append_native_trace((std::string("NATIVE_MULTIMODAL_TOKENIZED positions=") + std::to_string(n_prompt) +
+            " chunks=" + std::to_string(mtmd_input_chunks_size(image_chunks.get()))).c_str());
+    } else {
+        n_prompt = -llama_tokenize(vocab, prompt_text.c_str(), prompt_text.size(), nullptr, 0, true, true);
+        if (n_prompt > 0) {
+            prompt_tokens.resize(static_cast<size_t>(n_prompt));
+            if (llama_tokenize(vocab, prompt_text.c_str(), prompt_text.size(), prompt_tokens.data(), prompt_tokens.size(), true, true) < 0) {
+                checkpoint("NATIVE_GENERATE_TOKENIZE_FAILED");
+                return 5;
+            }
+        }
+    }
+    if (g_spec && !has_image) {
         jclass spec_listener_class = env->GetObjectClass(listener);
         jmethodID spec_on_token = spec_listener_class ? env->GetMethodID(spec_listener_class, "onToken", "(Ljava/lang/String;)V") : nullptr;
         if (spec_on_token) {
@@ -952,8 +1017,7 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
         }
     }
     if (n_prompt <= 0) { checkpoint("NATIVE_GENERATE_TOKENIZE_COUNT_FAILED"); return 5; }
-    std::vector<llama_token> prompt_tokens((size_t) n_prompt);
-    if (llama_tokenize(vocab, prompt_text.c_str(), prompt_text.size(), prompt_tokens.data(), prompt_tokens.size(), true, true) < 0) { checkpoint("NATIVE_GENERATE_TOKENIZE_FAILED"); return 5; }
+    if (!has_image && prompt_tokens.size() != static_cast<size_t>(n_prompt)) { checkpoint("NATIVE_GENERATE_TOKENIZE_FAILED"); return 5; }
     const int n_ctx = (int) llama_n_ctx(g_context);
     append_native_trace((std::string("NATIVE_PROMPT_TOKENIZED promptTokens=") + std::to_string(n_prompt) + " context=" + std::to_string(n_ctx)).c_str());
     if (n_prompt >= n_ctx) { append_native_trace((std::string("NATIVE_GENERATE_CONTEXT_OVERFLOW promptTokens=") + std::to_string(n_prompt) + " context=" + std::to_string(n_ctx)).c_str()); checkpoint("NATIVE_GENERATE_CONTEXT_OVERFLOW"); return 6; }
@@ -1020,8 +1084,8 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
         ++common_prefix;
     }
 
-    const bool hybrid_memory = model_uses_recurrent_memory();
-    const bool cache_supported = !llama_model_has_encoder(g_model);
+    const bool hybrid_memory = !has_image && model_uses_recurrent_memory();
+    const bool cache_supported = !has_image && !llama_model_has_encoder(g_model);
     const size_t stable_prefix_count = cache_prefix_tokens > 0 &&
             static_cast<size_t>(cache_prefix_tokens) < prompt_tokens.size()
             ? static_cast<size_t>(cache_prefix_tokens) : 0;
@@ -1272,105 +1336,125 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
     // Prefill the new prompt in physical batches. Only the final prompt token
     // requests logits because that is the token used to sample the first output.
     append_native_trace((std::string("NATIVE_PREFILL_STARTED promptTokens=") + std::to_string(n_prompt) + " reusedTokens=" + std::to_string(reuse_prefix) + " remainingTokens=" + std::to_string(n_prompt - (int) reuse_prefix)).c_str());
-    int prompt_offset = (int) reuse_prefix;
-    while (prompt_offset < n_prompt) {
-        if (g_stop.load(std::memory_order_relaxed)) { result = 9; stop_reason = "USER_STOP"; checkpoint("NATIVE_GENERATE_STOPPED"); break; }
-        int count = std::min(decode_batch_size, n_prompt - prompt_offset);
-        const bool capture_system_prefix = cache_supported && stable_prefix_count > reuse_prefix &&
-                g_cached_system_prefix_state.empty();
-        const bool capture_turn_prefix = hybrid_memory &&
-                stable_turn_prefix_count > reuse_prefix;
-        // Split at the next reusable checkpoint boundary. Save system state first for
-        // new-session reuse, then save the longer per-turn prefix before assistant decode.
-        size_t next_snapshot_boundary = static_cast<size_t>(n_prompt);
-        if (capture_system_prefix && stable_prefix_count > static_cast<size_t>(prompt_offset)) {
-            next_snapshot_boundary = std::min(next_snapshot_boundary, stable_prefix_count);
-        }
-        if (capture_turn_prefix && stable_turn_prefix_count > static_cast<size_t>(prompt_offset)) {
-            next_snapshot_boundary = std::min(next_snapshot_boundary, stable_turn_prefix_count);
-        }
-        if (next_snapshot_boundary < static_cast<size_t>(prompt_offset + count)) {
-            count = static_cast<int>(next_snapshot_boundary - static_cast<size_t>(prompt_offset));
-        }
-        const bool final_prompt_batch = prompt_offset + count == n_prompt;
-        fill_batch(prompt_tokens.data() + prompt_offset, count, prompt_offset, final_prompt_batch);
-        const int decode_result = llama_decode(g_context, batch);
-        if (decode_result != 0) {
-            append_native_trace((std::string("NATIVE_GENERATE_PREFILL_FAILED code=") + std::to_string(decode_result) +
-                " offset=" + std::to_string(prompt_offset) + " count=" + std::to_string(count)).c_str());
-            g_cached_prompt_tokens.clear();
-            llama_memory_clear(memory, true);
-            checkpoint("NATIVE_GENERATE_PREFILL_FAILED_CACHE_RESET");
+    if (has_image) {
+        append_native_trace("NATIVE_MULTIMODAL_PREFILL_STARTED");
+        llama_pos multimodal_position = 0;
+        const int32_t eval_result = mtmd_helper_eval_chunks(
+            g_mtmd, g_context, image_chunks.get(), 0, 0,
+            decode_batch_size, true, &multimodal_position);
+        if (eval_result != 0) {
+            append_native_trace((std::string("NATIVE_MULTIMODAL_PREFILL_FAILED code=") + std::to_string(eval_result)).c_str());
             result = 10;
-            break;
-        }
-        position = prompt_offset + count;
-        prompt_offset += count;
-        if (capture_system_prefix && prompt_offset == static_cast<int>(stable_prefix_count)) {
-            const size_t state_size = llama_state_seq_get_size(g_context, 0);
-            if (state_size > 0) {
-                std::vector<uint8_t> state(state_size);
-                const size_t copied = llama_state_seq_get_data(
-                        g_context, state.data(), state.size(), 0);
-                if (copied > 0 && copied <= state.size()) {
-                    state.resize(copied);
-                    g_cached_system_prefix_state = std::move(state);
-                    g_cached_system_prefix_tokens.assign(
-                            prompt_tokens.begin(),
-                            prompt_tokens.begin() + static_cast<std::ptrdiff_t>(stable_prefix_count));
-                    g_cached_system_prefix_model = g_model;
-                    g_cached_system_prefix_context = g_context;
-                    if (!g_active_model_cache_key.empty()) publish_android_system_prefix_snapshot(g_active_model_cache_key, g_cached_system_prefix_tokens, g_cached_system_prefix_state);
-                    append_native_trace((std::string("NATIVE_KV_CACHE_SYSTEM_PREFIX_SAVED tokens=") +
-                            std::to_string(stable_prefix_count) + " stateBytes=" +
-                            std::to_string(copied)).c_str());
-                } else {
-                    append_native_trace("NATIVE_KV_CACHE_SYSTEM_PREFIX_SAVE_FAILED");
-                    clear_android_system_prefix_cache();
-                }
-            } else {
-                append_native_trace("NATIVE_KV_CACHE_SYSTEM_PREFIX_SAVE_SKIPPED reason=empty_state");
-            }
-        }
-        if (capture_turn_prefix && prompt_offset == static_cast<int>(stable_turn_prefix_count)) {
-            const size_t state_size = llama_state_seq_get_size(g_context, 0);
-            if (state_size > 0) {
-                std::vector<uint8_t> state(state_size);
-                const size_t copied = llama_state_seq_get_data(
-                        g_context, state.data(), state.size(), 0);
-                if (copied > 0 && copied <= state.size()) {
-                    state.resize(copied);
-                    g_cached_turn_prefix_state = std::move(state);
-                    g_cached_turn_prefix_tokens.assign(
-                            prompt_tokens.begin(),
-                            prompt_tokens.begin() + static_cast<std::ptrdiff_t>(stable_turn_prefix_count));
-                    g_cached_turn_prefix_model = g_model;
-                    g_cached_turn_prefix_context = g_context;
-                    append_native_trace((std::string("NATIVE_KV_CACHE_TURN_PREFIX_SAVED tokens=") +
-                            std::to_string(stable_turn_prefix_count) + " stateBytes=" +
-                            std::to_string(copied)).c_str());
-                } else {
-                    append_native_trace("NATIVE_KV_CACHE_TURN_PREFIX_SAVE_FAILED");
-                    clear_android_turn_prefix_cache();
-                }
-            } else {
-                append_native_trace("NATIVE_KV_CACHE_TURN_PREFIX_SAVE_SKIPPED reason=empty_state");
-            }
-        }
-        append_native_trace((std::string("NATIVE_PREFILL_PROGRESS processed=") +
-                std::to_string(prompt_offset) + " total=" + std::to_string(n_prompt) +
-                " reused=" + std::to_string(reuse_prefix)).c_str());
-        if (final_prompt_batch) {
-            const auto now = std::chrono::steady_clock::now();
-            prefill_finished_at = now;
-            const auto prefill_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - generation_started_at).count();
-            append_native_trace((std::string("NATIVE_PREFILL_COMPLETED promptTokens=") +
-                std::to_string(n_prompt) + " reusedTokens=" + std::to_string(reuse_prefix) +
-                " prefillMs=" + std::to_string(prefill_ms)).c_str());
+            stop_reason = "MULTIMODAL_PREFILL_ERROR";
+        } else {
+            position = static_cast<int>(multimodal_position);
+            prefill_finished_at = std::chrono::steady_clock::now();
             prefill_recorded = true;
+            append_native_trace((std::string("NATIVE_MULTIMODAL_PREFILL_COMPLETED positions=") +
+                std::to_string(position) + " prefillMs=" +
+                std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(prefill_finished_at - generation_started_at).count())).c_str());
         }
+    } else {
+        int prompt_offset = (int) reuse_prefix;
+        while (prompt_offset < n_prompt) {
+            if (g_stop.load(std::memory_order_relaxed)) { result = 9; stop_reason = "USER_STOP"; checkpoint("NATIVE_GENERATE_STOPPED"); break; }
+            int count = std::min(decode_batch_size, n_prompt - prompt_offset);
+            const bool capture_system_prefix = cache_supported && stable_prefix_count > reuse_prefix &&
+                    g_cached_system_prefix_state.empty();
+            const bool capture_turn_prefix = hybrid_memory &&
+                    stable_turn_prefix_count > reuse_prefix;
+            // Split at the next reusable checkpoint boundary. Save system state first for
+            // new-session reuse, then save the longer per-turn prefix before assistant decode.
+            size_t next_snapshot_boundary = static_cast<size_t>(n_prompt);
+            if (capture_system_prefix && stable_prefix_count > static_cast<size_t>(prompt_offset)) {
+                next_snapshot_boundary = std::min(next_snapshot_boundary, stable_prefix_count);
+            }
+            if (capture_turn_prefix && stable_turn_prefix_count > static_cast<size_t>(prompt_offset)) {
+                next_snapshot_boundary = std::min(next_snapshot_boundary, stable_turn_prefix_count);
+            }
+            if (next_snapshot_boundary < static_cast<size_t>(prompt_offset + count)) {
+                count = static_cast<int>(next_snapshot_boundary - static_cast<size_t>(prompt_offset));
+            }
+            const bool final_prompt_batch = prompt_offset + count == n_prompt;
+            fill_batch(prompt_tokens.data() + prompt_offset, count, prompt_offset, final_prompt_batch);
+            const int decode_result = llama_decode(g_context, batch);
+            if (decode_result != 0) {
+                append_native_trace((std::string("NATIVE_GENERATE_PREFILL_FAILED code=") + std::to_string(decode_result) +
+                    " offset=" + std::to_string(prompt_offset) + " count=" + std::to_string(count)).c_str());
+                g_cached_prompt_tokens.clear();
+                llama_memory_clear(memory, true);
+                checkpoint("NATIVE_GENERATE_PREFILL_FAILED_CACHE_RESET");
+                result = 10;
+                break;
+            }
+            position = prompt_offset + count;
+            prompt_offset += count;
+            if (capture_system_prefix && prompt_offset == static_cast<int>(stable_prefix_count)) {
+                const size_t state_size = llama_state_seq_get_size(g_context, 0);
+                if (state_size > 0) {
+                    std::vector<uint8_t> state(state_size);
+                    const size_t copied = llama_state_seq_get_data(
+                            g_context, state.data(), state.size(), 0);
+                    if (copied > 0 && copied <= state.size()) {
+                        state.resize(copied);
+                        g_cached_system_prefix_state = std::move(state);
+                        g_cached_system_prefix_tokens.assign(
+                                prompt_tokens.begin(),
+                                prompt_tokens.begin() + static_cast<std::ptrdiff_t>(stable_prefix_count));
+                        g_cached_system_prefix_model = g_model;
+                        g_cached_system_prefix_context = g_context;
+                        if (!g_active_model_cache_key.empty()) publish_android_system_prefix_snapshot(g_active_model_cache_key, g_cached_system_prefix_tokens, g_cached_system_prefix_state);
+                        append_native_trace((std::string("NATIVE_KV_CACHE_SYSTEM_PREFIX_SAVED tokens=") +
+                                std::to_string(stable_prefix_count) + " stateBytes=" +
+                                std::to_string(copied)).c_str());
+                    } else {
+                        append_native_trace("NATIVE_KV_CACHE_SYSTEM_PREFIX_SAVE_FAILED");
+                        clear_android_system_prefix_cache();
+                    }
+                } else {
+                    append_native_trace("NATIVE_KV_CACHE_SYSTEM_PREFIX_SAVE_SKIPPED reason=empty_state");
+                }
+            }
+            if (capture_turn_prefix && prompt_offset == static_cast<int>(stable_turn_prefix_count)) {
+                const size_t state_size = llama_state_seq_get_size(g_context, 0);
+                if (state_size > 0) {
+                    std::vector<uint8_t> state(state_size);
+                    const size_t copied = llama_state_seq_get_data(
+                            g_context, state.data(), state.size(), 0);
+                    if (copied > 0 && copied <= state.size()) {
+                        state.resize(copied);
+                        g_cached_turn_prefix_state = std::move(state);
+                        g_cached_turn_prefix_tokens.assign(
+                                prompt_tokens.begin(),
+                                prompt_tokens.begin() + static_cast<std::ptrdiff_t>(stable_turn_prefix_count));
+                        g_cached_turn_prefix_model = g_model;
+                        g_cached_turn_prefix_context = g_context;
+                        append_native_trace((std::string("NATIVE_KV_CACHE_TURN_PREFIX_SAVED tokens=") +
+                                std::to_string(stable_turn_prefix_count) + " stateBytes=" +
+                                std::to_string(copied)).c_str());
+                    } else {
+                        append_native_trace("NATIVE_KV_CACHE_TURN_PREFIX_SAVE_FAILED");
+                        clear_android_turn_prefix_cache();
+                    }
+                } else {
+                    append_native_trace("NATIVE_KV_CACHE_TURN_PREFIX_SAVE_SKIPPED reason=empty_state");
+                }
+            }
+            append_native_trace((std::string("NATIVE_PREFILL_PROGRESS processed=") +
+                    std::to_string(prompt_offset) + " total=" + std::to_string(n_prompt) +
+                    " reused=" + std::to_string(reuse_prefix)).c_str());
+            if (final_prompt_batch) {
+                const auto now = std::chrono::steady_clock::now();
+                prefill_finished_at = now;
+                const auto prefill_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - generation_started_at).count();
+                append_native_trace((std::string("NATIVE_PREFILL_COMPLETED promptTokens=") +
+                    std::to_string(n_prompt) + " reusedTokens=" + std::to_string(reuse_prefix) +
+                    " prefillMs=" + std::to_string(prefill_ms)).c_str());
+                prefill_recorded = true;
+            }
+        }
+    
     }
-
     // Keep the live recurrent/KV state resident in g_context. We intentionally
     // avoid sequence-state serialization here; the next turn can reuse this
     // resident state directly when its token prefix matches the cached tokens.
@@ -1490,7 +1574,12 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
         " cpuMeasuredSubtotalMs=" + std::to_string(g_decode_profile.logits_sync_ms +
             g_decode_profile.sampling_ms + g_decode_profile.callback_ms) +
         " gpuKernelTiming=cl_profiling.csv").c_str());
-    if (prefill_recorded && result == 0) {
+    if (has_image) {
+        clear_android_generation_cache();
+        llama_memory_clear(memory, true);
+        append_native_trace("NATIVE_MULTIMODAL_KV_CACHE_CLEARED");
+    }
+    if (prefill_recorded && result == 0 && !has_image) {
         // Publish only the tokens that are actually resident in the live
         // context. For hybrid models, retain the full recurrent+attention state
         // in place and allow exact-prefix append-only reuse on the next turn.
