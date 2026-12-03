@@ -151,9 +151,9 @@ fun DinaAgentScreen(context: Context) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 if (request.isNotBlank()) {
-                    if (imagePath != null && mmprojPath.isBlank()) {
-                        message = "برای پردازش عکس باید مدل Vision و فایل mmproj را انتخاب کنی."
-                        logs.warn("درخواست تصویری ثبت نشد؛ mmproj انتخاب نشده")
+                    if (imagePath != null && !engine.isVisionReady()) {
+                        message = "برای پردازش عکس، مدل Vision را همراه mmproj بارگذاری کن."
+                        logs.warn("درخواست تصویری ثبت نشد؛ مدل فعلی با mmproj بارگذاری نشده است")
                         return@Button
                     }
                     val task = queue.enqueue(request, imagePath)
