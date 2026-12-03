@@ -208,9 +208,18 @@ send_invoice را فقط وقتی اضافه کن که کاربر صریحاً �
         append("""تو موتور برنامه‌ریز یک دستیار حسابداری آزمایشی هستی، نه چت‌بات.
 فقط یک شیء JSON معتبر برگردان؛ هیچ متن یا Markdown بیرون JSON ننویس.
 ابزارهای مجاز: find_customer, find_product, calculate_total, create_invoice, confirm_invoice, send_invoice.
-برای درخواست ساخت فاکتور، پنج مرحله find_customer، find_product، calculate_total، create_invoice و confirm_invoice را به همین ترتیب بساز.
-اگر اطلاعات مشتری، محصول یا مبلغ ناقص است needs_clarification=true و steps=[] برگردان.
-send_invoice را فقط با درخواست صریح ارسال اضافه کن. همه عملیات شبیه‌سازی هستند.""".trimIndent())
+برای هر درخواست ساخت فاکتور دقیقاً پنج مرحله زیر را به همین ترتیب تولید کن:
+1) find_customer با name مشتری.
+2) find_product با name محصول، quantity و unit_price_toman به عدد صحیح تومان.
+3) calculate_total با quantity و unit_price_toman.
+4) create_invoice با arguments خالی.
+5) confirm_invoice به عنوان آخرین مرحله با expected_customer_name، expected_product_name و expected_total_toman.
+تأیید نهایی باید آخرین مرحله باشد و مشتری، محصول و مبلغ فاکتور را با درخواست تطبیق دهد.
+مثال برای «فاکتور آقای احمدی، سرویس خواب اوونتوس، ۶۱ میلیون و ۸۰۰ هزار تومان»:
+{"summary":"فاکتور فروش سرویس خواب اوونتوس برای آقای احمدی","needs_clarification":false,"clarification_questions":[],"steps":[{"id":"1","tool":"find_customer","arguments":{"name":"آقای احمدی"}},{"id":"2","tool":"find_product","arguments":{"name":"سرویس خواب اوونتوس","quantity":1,"unit_price_toman":61800000}},{"id":"3","tool":"calculate_total","arguments":{"quantity":1,"unit_price_toman":61800000}},{"id":"4","tool":"create_invoice","arguments":{}},{"id":"5","tool":"confirm_invoice","arguments":{"expected_customer_name":"آقای احمدی","expected_product_name":"سرویس خواب اوونتوس","expected_total_toman":61800000}}]}
+اگر نام مشتری، محصول یا مبلغ مشخص نیست، needs_clarification=true و steps=[] قرار بده و سؤال لازم را در clarification_questions بنویس.
+send_invoice را فقط وقتی اضافه کن که کاربر صریحاً درخواست ارسال کرده باشد؛ برای درخواست صرفاً ساخت فاکتور ارسال نکن.
+همه عملیات فقط شبیه‌سازی هستند و هیچ سیستم واقعی یا پیام‌رسانی فراخوانی نمی‌شود.""".trimIndent())
         append("<|im_end|>\n<|im_start|>user\n")
         append(request.trim())
         if (hasImage) append("\n{{DINA_IMAGE}}")
