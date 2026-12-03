@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -26,6 +27,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 @Composable
 fun DinaAgentScreen(context: Context) {
@@ -39,28 +41,61 @@ fun DinaAgentScreen(context: Context) {
         mutableStateOf(context.getSharedPreferences("dina_agent_test", Context.MODE_PRIVATE)
             .getString("model_path", "").orEmpty())
     }
+    var mmprojPath by remember {
+        mutableStateOf(context.getSharedPreferences("dina_agent_test", Context.MODE_PRIVATE)
+            .getString("mmproj_path", "").orEmpty())
+    }
+    var imagePath by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("مدل GGUF را انتخاب و بارگذاری کن.") }
     var selectedId by remember { mutableStateOf<String?>(null) }
     var showLogs by remember { mutableStateOf(false) }
     val selected = tasks.firstOrNull { it.id == selectedId } ?: tasks.lastOrNull()
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             busy = true
-            logs.info("انتخاب فایل مدل از حافظه گوشی")
+            logs.info("انتخاب فایل مدل GGUF")
             scope.launch {
                 try {
-                    val file = withContext(Dispatchers.IO) { importModel(context, uri) }
+                    val file = withContext(Dispatchers.IO) { importGguf(context, uri, "models") }
                     modelPath = file.absolutePath
-                    context.getSharedPreferences("dina_agent_test", Context.MODE_PRIVATE).edit()
-                        .putString("model_path", modelPath).apply()
+                    context.getSharedPreferences("dina_agent_test", Context.MODE_PRIVATE).edit().putString("model_path", modelPath).apply()
                     message = "مدل وارد شد: ${file.name}"
                     logs.info("ورود مدل کامل شد: ${file.name}")
-                } catch (t: Throwable) {
-                    message = "خطای ورود مدل: ${t.message}"
-                    logs.error("خطا در ورود فایل مدل", t)
-                } finally { busy = false }
+                } catch (t: Throwable) { message = "خطای ورود مدل: ${t.message}"; logs.error("خطا در ورود مدل", t) }
+                finally { busy = false }
+            }
+        }
+    }
+    val projectorPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            busy = true
+            logs.info("انتخاب فایل vision projector / mmproj")
+            scope.launch {
+                try {
+                    val file = withContext(Dispatchers.IO) { importGguf(context, uri, "projectors") }
+                    mmprojPath = file.absolutePath
+                    context.getSharedPreferences("dina_agent_test", Context.MODE_PRIVATE).edit().putString("mmproj_path", mmprojPath).apply()
+                    message = "پروژکتور بینایی وارد شد: ${file.name}"
+                    logs.info("ورود mmproj کامل شد: ${file.name}")
+                } catch (t: Throwable) { message = "خطای ورود mmproj: ${t.message}"; logs.error("خطا در ورود mmproj", t) }
+                finally { busy = false }
+            }
+        }
+    }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            busy = true
+            logs.info("انتخاب تصویر برای پیوست به درخواست")
+            scope.launch {
+                try {
+                    val file = withContext(Dispatchers.IO) { importImage(context, uri) }
+                    imagePath = file.absolutePath
+                    message = "تصویر آماده پیوست است: ${file.name}"
+                    logs.info("تصویر آماده شد: ${file.name} | size=${file.length()} bytes")
+                } catch (t: Throwable) { message = "خطای ورود تصویر: ${t.message}"; logs.error("خطا در ورود تصویر", t) }
+                finally { busy = false }
             }
         }
     }
