@@ -3,6 +3,7 @@ package com.samanramezani.dina.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -298,14 +300,29 @@ private fun importImage(context: Context, uri: Uri): File {
     require(type.startsWith("image/")) { "فایل انتخاب‌شده تصویر نیست." }
     val dir = File(context.filesDir, "images").apply { mkdirs() }
     val original = displayName(context, uri).replace(Regex("[^A-Za-z0-9._-]"), "_")
-    val ext = original.substringAfterLast('.', "jpg").lowercase(Locale.ROOT).takeIf { it in setOf("jpg", "jpeg", "png", "webp", "bmp", "gif") } ?: "jpg"
-    val target = File(dir, "${UUID.randomUUID()}.$ext")
-    val temp = File(dir, target.name + ".part")
+    val temp = File(dir, "${UUID.randomUUID()}_${original}.part")
     context.contentResolver.openInputStream(uri).use { input ->
         requireNotNull(input) { "تصویر قابل خواندن نیست." }
         temp.outputStream().use { output -> input.copyTo(output, 256 * 1024) }
     }
     require(temp.length() > 0) { "فایل تصویر خالی است." }
-    check(temp.renameTo(target)) { "ذخیره تصویر ناموفق بود." }
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(temp.absolutePath, bounds)
+    require(bounds.outWidth > 0 && bounds.outHeight > 0) { "فرمت تصویر در Android قابل decode نیست." }
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    val bitmap = BitmapFactory.decodeFile(temp.absolutePath, options)
+        ?: run { temp.delete(); error("Decode تصویر ناموفق بود.") }
+    val target = File(dir, "${UUID.randomUUID()}.jpg")
+    try {
+        FileOutputStream(target).use { output ->
+            check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, output)) { "تبدیل تصویر به JPEG ناموفق بود." }
+            output.flush()
+        }
+    } finally {
+        bitmap.recycle()
+        temp.delete()
+    }
     return target
 }
