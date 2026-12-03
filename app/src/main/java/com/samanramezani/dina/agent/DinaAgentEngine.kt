@@ -11,7 +11,7 @@ import java.io.File
 
 class DinaAgentEngine(private val logs: AgentLogStore) {
     private companion object {
-        const val MAX_OUTPUT_TOKENS = 1024
+        const val MAX_OUTPUT_TOKENS = 4096
     }
     @Volatile private var loaded = false
     @Volatile private var loadedPath: String? = null
