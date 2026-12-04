@@ -137,7 +137,43 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         return report(request, raw, plan, results, status, performance)
     }
 
-    private fun buildPrompt(request: String) = buildString {
+    private fun buildPrompt(request: String): String {
+        val botPsy = loadedPath?.let { File(it).name.contains("botpsy", ignoreCase = true) } == true
+        return if (botPsy) buildBotPsyPrompt(request) else buildLegacyJsonPrompt(request)
+    }
+
+    /**
+     * BotPsy was fine-tuned for explicit XML-style tool calls. Keep the tool
+     * contract local and require a complete ordered call sequence for this
+     * single-turn prototype; the parser still validates every tool/argument.
+     */
+    private fun buildBotPsyPrompt(request: String) = buildString {
+        append("<|im_start|>system\n")
+        append("""You are Dina, a local accounting task agent. You must use only the tools listed below.
+Return tool calls only, using exactly this format for every call:
+<tool_call>
+<function=find_customer>
+<parameter=name>Customer name</parameter>
+</function>
+</tool_call>
+Do not invent tools, fields, customer records, products, prices, or successful results.
+For an invoice request, emit these five tool calls in this exact order:
+1. find_customer(name)
+2. find_product(name, quantity, unit_price_toman)
+3. calculate_total(quantity, unit_price_toman)
+4. create_invoice()
+5. confirm_invoice(expected_customer_name, expected_product_name, expected_total_toman)
+Use integer Toman values with no separators for numeric parameters.
+The customer, product, quantity, and price must match the user's request exactly.
+If any required value is missing or ambiguous, do not call tools; return a concise clarification question as plain text.
+Only add send_invoice if the user explicitly requests sending. It must come after confirm_invoice.
+These are local simulated tools only. Never claim that a real invoice was created, confirmed, or sent.""".trimIndent())
+        append("\n<|im_end|>\n<|im_start|>user\n")
+        append(request.trim())
+        append("\n<|im_end|>\n<|im_start|>assistant\n<|channel|>analysis\n")
+    }
+
+    private fun buildLegacyJsonPrompt(request: String) = buildString {
         append("<|im_start|>system\n")
         append("""تو موتور برنامه‌ریز یک دستیار حسابداری آزمایشی هستی، نه چت‌بات.
 فقط یک شیء JSON معتبر برگردان؛ هیچ متن یا Markdown بیرون JSON ننویس.
@@ -148,15 +184,12 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
 3) calculate_total با quantity و unit_price_toman.
 4) create_invoice با arguments خالی.
 5) confirm_invoice به عنوان آخرین مرحله با expected_customer_name، expected_product_name و expected_total_toman.
-تأیید نهایی باید آخرین مرحله باشد و مشتری، محصول و مبلغ فاکتور را با درخواست تطبیق دهد.
-مثال برای «فاکتور آقای احمدی، سرویس خواب اوونتوس، ۶۱ میلیون و ۸۰۰ هزار تومان»:
-{"summary":"فاکتور فروش سرویس خواب اوونتوس برای آقای احمدی","needs_clarification":false,"clarification_questions":[],"steps":[{"id":"1","tool":"find_customer","arguments":{"name":"آقای احمدی"}},{"id":"2","tool":"find_product","arguments":{"name":"سرویس خواب اوونتوس","quantity":1,"unit_price_toman":61800000}},{"id":"3","tool":"calculate_total","arguments":{"quantity":1,"unit_price_toman":61800000}},{"id":"4","tool":"create_invoice","arguments":{}},{"id":"5","tool":"confirm_invoice","arguments":{"expected_customer_name":"آقای احمدی","expected_product_name":"سرویس خواب اوونتوس","expected_total_toman":61800000}}]}
 اگر نام مشتری، محصول یا مبلغ مشخص نیست، needs_clarification=true و steps=[] قرار بده و سؤال لازم را در clarification_questions بنویس.
 send_invoice را فقط وقتی اضافه کن که کاربر صریحاً درخواست ارسال کرده باشد؛ برای درخواست صرفاً ساخت فاکتور ارسال نکن.
 همه عملیات فقط شبیه‌سازی هستند و هیچ سیستم واقعی یا پیام‌رسانی فراخوانی نمی‌شود.""".trimIndent())
-        append("<|im_end|>\n<|im_start|>user\n")
+        append("\n<|im_end|>\n<|im_start|>user\n")
         append(request.trim())
-        append("<|im_end|>\n<|im_start|>assistant\n<|channel|>final\n")
+        append("\n<|im_end|>\n<|im_start|>assistant\n<|channel|>final\n")
     }
 
     private fun report(request: String, raw: String, plan: AgentPlan, steps: List<JSONObject>, status: String, performance: JSONObject) =
@@ -167,7 +200,7 @@ send_invoice را فقط وقتی اضافه کن که کاربر صریحاً �
             }))
             .put("executed_steps", JSONArray(steps)).put("raw_model_output", raw)
             .put("performance", performance)
-            .put("model", "Qwen 3.8 2B GGUF").put("runtime", "llama.cpp Android")
+            .put("model", loadedPath?.let { File(it).name } ?: "Unknown GGUF").put("runtime", "llama.cpp Android")
             .put("execution_backend", "CPU").put("simulation_only", true)
             .put("real_accounting_system_touched", false)
             .put("generated_at_epoch_ms", System.currentTimeMillis()).toString(2)
