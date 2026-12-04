@@ -29,6 +29,9 @@ object AgentPlanParser {
             return AgentPlan("BotPsy tool-call plan", false, emptyList(), steps, modelOutput)
         }
 
+        if (modelOutput.isNotBlank() && !modelOutput.contains('{')) {
+            return AgentPlan("Clarification requested by BotPsy", true, listOf(modelOutput.trim()), emptyList(), modelOutput)
+        }
         val jsonText = extractJson(modelOutput)
         val root = JSONObject(jsonText)
         val questions = root.optJSONArray("clarification_questions")?.let { array ->
