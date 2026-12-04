@@ -105,8 +105,11 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         if (request.contains("فاکتور") || request.contains("صورتحساب")) {
             val required = listOf("find_customer", "find_product", "calculate_total", "create_invoice", "confirm_invoice")
             val actual = plan.steps.map { it.tool }
-            if (actual != required) {
-                val reason = "مراحل فاکتور ناقص یا نامرتب است؛ مراحل لازم: ${required.joinToString(" -> ")}"
+            val explicitlyRequestsSend = request.contains("ارسال") || request.contains("بفرست") ||
+                request.contains("send", ignoreCase = true)
+            val expected = if (explicitlyRequestsSend) required + "send_invoice" else required
+            if (actual != expected) {
+                val reason = "مراحل فاکتور ناقص، اضافه یا نامرتب است؛ مراحل لازم: ${expected.joinToString(" -> ")}"
                 logs.error(reason + " | برنامه مدل: ${actual.joinToString(" -> ")}")
                 return JSONObject(report(request, raw, plan, emptyList(), "FAILED", performance))
                     .put("plan_validation_error", reason).toString(2)
@@ -130,9 +133,16 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 .put("success", result.success).put("summary", result.summary).put("data", result.data)
             if (!result.success) { failed = true; break }
         }
-        val finalConfirmed = results.lastOrNull()?.optString("tool") == "confirm_invoice" &&
-            results.lastOrNull()?.optBoolean("success", false) == true
-        val status = if (failed || ((request.contains("فاکتور") || request.contains("صورتحساب")) && !finalConfirmed)) "FAILED" else "COMPLETED"
+        val finalConfirmed = results.any {
+            it.optString("tool") == "confirm_invoice" && it.optBoolean("success", false)
+        }
+        val explicitlyRequestsSend = request.contains("ارسال") || request.contains("بفرست") ||
+            request.contains("send", ignoreCase = true)
+        val sentSuccessfully = results.any {
+            it.optString("tool") == "send_invoice" && it.optBoolean("success", false)
+        }
+        val invoiceRequest = request.contains("فاکتور") || request.contains("صورتحساب")
+        val status = if (failed || (invoiceRequest && (!finalConfirmed || (explicitlyRequestsSend && !sentSuccessfully)))) "FAILED" else "COMPLETED"
         logs.info("پردازش درخواست پایان یافت؛ status=$status")
         return report(request, raw, plan, results, status, performance)
     }
