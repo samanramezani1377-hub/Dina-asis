@@ -281,7 +281,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     .put("success", result.success)
                     .put("summary", result.summary)
                     .put("data", result.data)
-                conversation.append("<|im_start|>tool\n<tool_response>\n")
+                conversation.append("<|im_start|>user\n<tool_response>\n")
                     .append(toolPayload.toString())
                     .append("\n</tool_response>\n<|im_end|>\n<|im_start|>assistant\n<|channel|>analysis\n")
             }
