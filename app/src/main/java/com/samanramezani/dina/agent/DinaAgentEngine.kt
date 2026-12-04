@@ -222,6 +222,9 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 if (invoiceRequest && invoiceIndex == requiredInvoiceTools.size) {
                     completed = true
                     clarification = null
+                } else if (!invoiceRequest && executed.isNotEmpty()) {
+                    completed = true
+                    clarification = null
                 } else if (executed.isEmpty()) {
                     logs.warn("BotPsy برای ادامه اطلاعات بیشتری درخواست کرد.")
                 } else {
@@ -330,8 +333,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
 
     /**
      * BotPsy was fine-tuned for explicit XML-style tool calls. Keep the tool
-     * contract local and require a complete ordered call sequence for this
-     * single-turn prototype; the parser still validates every tool/argument.
+     * contract local and require a complete ordered call sequence across
+     * bounded turns; the parser still validates every tool/argument.
      */
     private fun buildBotPsyPrompt(request: String) = buildString {
         append("<|im_start|>system\n")
