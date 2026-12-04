@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -230,8 +231,14 @@ private fun copyToClipboard(context: Context, label: String, value: String) {
 
 private fun importModel(context: Context, uri: Uri): File {
     val dir = File(context.filesDir, "models").apply { mkdirs() }
-    val temp = File(dir, "qwen3.8-2b.gguf.part")
-    val target = File(dir, "qwen3.8-2b.gguf")
+    val displayName = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "selected-model.gguf"
+    val safeName = File(displayName).name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        .takeIf { it.endsWith(".gguf", ignoreCase = true) } ?: "selected-model.gguf"
+    val target = File(dir, safeName)
+    val temp = File(dir, "$safeName.part")
     context.contentResolver.openInputStream(uri).use { input ->
         requireNotNull(input) { "فایل قابل خواندن نیست." }
         temp.outputStream().use { output -> input.copyTo(output, 1024 * 1024) }
