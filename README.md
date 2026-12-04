@@ -26,7 +26,7 @@ The app detects the BotPsy prompt profile from the selected GGUF filename contai
 - `send_invoice` is accepted only when the user explicitly asks to send; the mock still does not contact anyone.
 - Reports include the actual selected GGUF filename and inference performance returned by llama.cpp.
 
-Important limitation: the current prototype generates one plan response and then executes the parsed local tool sequence. It does not yet implement a fully interactive multi-turn tool-response loop in which the model observes each tool result and decides the next call. The tests verify parsing and local execution contracts, not the model's real-world accuracy.
+BotPsy now runs as a bounded multi-turn loop: the app executes one tool call, returns the simulated result in a `<tool_response>` user message, and lets the model choose the next action. The loop is capped at eight inference turns. The tests verify parser and safety contracts; only a real device run can establish model accuracy and latency.
 
 ## Install and test
 
