@@ -42,7 +42,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         logs.info("مدل آزاد شد")
     }
 
-    suspend fun executeRequest(request: String): String {
+    private suspend fun executeLegacyRequest(request: String): String {
         check(loaded) { "ابتدا مدل GGUF را بارگذاری کن." }
         require(request.isNotBlank())
         logs.info("شروع پردازش درخواست؛ طول متن=${request.length} نویسه")
@@ -147,6 +147,182 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         return report(request, raw, plan, results, status, performance)
     }
 
+    suspend fun executeRequest(request: String): String {
+        check(loaded) { "ابتدا مدل GGUF را بارگذاری کن." }
+        require(request.isNotBlank())
+        val botPsy = loadedPath?.let { File(it).name.contains("botpsy", ignoreCase = true) } == true
+        return if (botPsy) executeBotPsyRequest(request) else executeLegacyRequest(request)
+    }
+
+    /** BotPsy tool-use loop: execute one call, return its result, then ask for the next action. */
+    private suspend fun executeBotPsyRequest(request: String): String = withContext(Dispatchers.IO) {
+        logs.info("شروع اجرای چندمرحله‌ای BotPsy؛ حداکثر ۸ نوبت ابزار")
+        val started = System.currentTimeMillis()
+        val conversation = StringBuilder(buildBotPsyPrompt(request))
+        val rawTurns = StringBuilder()
+        val planned = mutableListOf<PlannedStep>()
+        val executed = mutableListOf<JSONObject>()
+        val tools = SimulatedAccountingTools()
+        val invoiceRequest = request.contains("فاکتور") || request.contains("صورتحساب")
+        val explicitlyRequestsSend = request.contains("ارسال") || request.contains("بفرست") ||
+            request.contains("send", ignoreCase = true)
+        val requiredInvoiceTools = if (explicitlyRequestsSend)
+            listOf("find_customer", "find_product", "calculate_total", "create_invoice", "confirm_invoice", "send_invoice")
+        else listOf("find_customer", "find_product", "calculate_total", "create_invoice", "confirm_invoice")
+        var inputTokens = 0
+        var outputTokens = 0
+        var generationMs = 0L
+        var prefillMs = 0L
+        var decodeMs = 0L
+        var clarification: String? = null
+        var failed = false
+        var completed = false
+        var invoiceIndex = 0
+
+        for (turn in 1..8) {
+            logs.info("BotPsy نوبت " + turn + "/8؛ ارسال prompt به llama.cpp")
+            inputTokens += runCatching { NativeLlamaCpp.countTokens(conversation.toString()) }.getOrDefault(0).coerceAtLeast(0)
+            val turnOutput = StringBuilder()
+            var turnStats: NativeGenerationStats? = null
+            try {
+                NativeLlamaCpp.generate(
+                    conversation.toString(), 256, 0.3f, 20, 0.95f, 0.0f,
+                    onStats = { turnStats = it }
+                ).collect { turnOutput.append(it) }
+            } catch (t: Throwable) {
+                logs.error("خطا در تولید نوبت BotPsy شماره " + turn, t)
+                failed = true
+                break
+            }
+            val raw = turnOutput.toString()
+            rawTurns.append("\n\n--- BOTPSY TURN ").append(turn).append(" ---\n").append(raw)
+            turnStats?.let {
+                outputTokens += it.generatedTokens
+                generationMs += it.generationMs
+                prefillMs += it.prefillMs
+                decodeMs += it.decodeMs
+                logs.info("BotPsy نوبت " + turn + " تمام شد؛ خروجی=" + it.generatedTokens + " توکن، decode=" + it.decodeMs + "ms")
+            }
+            if (raw.isBlank()) {
+                logs.error("BotPsy خروجی خالی تولید کرد.")
+                failed = true
+                break
+            }
+
+            val plan = try {
+                AgentPlanParser.parse(raw)
+            } catch (t: Throwable) {
+                logs.error("تجزیه tool-call در نوبت " + turn + " ناموفق بود", t)
+                failed = true
+                break
+            }
+
+            if (plan.needsClarification) {
+                clarification = plan.questions.firstOrNull() ?: raw.trim()
+                if (invoiceRequest && invoiceIndex == requiredInvoiceTools.size) {
+                    completed = true
+                    clarification = null
+                } else if (executed.isEmpty()) {
+                    logs.warn("BotPsy برای ادامه اطلاعات بیشتری درخواست کرد.")
+                } else {
+                    logs.warn("BotPsy پس از دریافت نتیجه ابزار، ادامه کار را متوقف کرد.")
+                }
+                break
+            }
+
+            if (plan.steps.isEmpty()) {
+                if (executed.isNotEmpty() && (!invoiceRequest || invoiceIndex == requiredInvoiceTools.size)) {
+                    completed = true
+                } else {
+                    failed = true
+                }
+                break
+            }
+
+            conversation.append("<|im_start|>assistant\n").append(raw).append("\n<|im_end|>\n")
+            for (step in plan.steps) {
+                if (invoiceRequest) {
+                    val expected = requiredInvoiceTools.getOrNull(invoiceIndex)
+                    if (step.tool != expected) {
+                        logs.error("ترتیب ابزار BotPsy نامعتبر است؛ انتظار=" + expected + "، دریافت=" + step.tool)
+                        failed = true
+                        break
+                    }
+                }
+                if (step.tool == "send_invoice" && !explicitlyRequestsSend) {
+                    logs.error("ارسال بدون درخواست صریح کاربر رد شد.")
+                    failed = true
+                    break
+                }
+                planned += step
+                logs.info("اجرای ابزار BotPsy: " + step.tool)
+                val result = try {
+                    tools.execute(step)
+                } catch (t: Throwable) {
+                    logs.error("استثنا در ابزار " + step.tool, t)
+                    failed = true
+                    break
+                }
+                executed += JSONObject()
+                    .put("step_id", step.id)
+                    .put("tool", step.tool)
+                    .put("success", result.success)
+                    .put("summary", result.summary)
+                    .put("data", result.data)
+                if (result.success) logs.info("ابزار " + step.tool + " موفق: " + result.summary)
+                else {
+                    logs.error("ابزار " + step.tool + " ناموفق: " + result.summary)
+                    failed = true
+                    break
+                }
+                if (invoiceRequest) invoiceIndex++
+                val toolPayload = JSONObject()
+                    .put("tool", step.tool)
+                    .put("success", result.success)
+                    .put("summary", result.summary)
+                    .put("data", result.data)
+                conversation.append("<|im_start|>tool\n<tool_response>\n")
+                    .append(toolPayload.toString())
+                    .append("\n</tool_response>\n<|im_end|>\n<|im_start|>assistant\n<|channel|>analysis\n")
+            }
+            if (failed) break
+            if (invoiceRequest && invoiceIndex == requiredInvoiceTools.size) {
+                completed = true
+                break
+            }
+        }
+
+        if (!completed && !failed && clarification == null) {
+            failed = true
+            logs.error("BotPsy به سقف ۸ نوبت رسید، بدون اینکه اجرای کار را کامل کند.")
+        }
+        val status = when {
+            failed -> "FAILED"
+            clarification != null -> "NEEDS_INPUT"
+            completed -> "COMPLETED"
+            else -> "FAILED"
+        }
+        val performance = JSONObject()
+            .put("input_tokens", if (inputTokens > 0) inputTokens else JSONObject.NULL)
+            .put("output_tokens", if (outputTokens > 0) outputTokens else JSONObject.NULL)
+            .put("generation_ms", generationMs)
+            .put("prefill_ms", prefillMs)
+            .put("decode_ms", decodeMs)
+            .put("generation_tokens_per_second", if (generationMs > 0) outputTokens * 1000.0 / generationMs else JSONObject.NULL)
+            .put("decode_tokens_per_second", if (decodeMs > 0) outputTokens * 1000.0 / decodeMs else JSONObject.NULL)
+            .put("tool_turns", rawTurns.toString().split("--- BOTPSY TURN ").size - 1)
+            .put("wall_time_ms", System.currentTimeMillis() - started)
+        val finalPlan = AgentPlan(
+            if (clarification != null) "BotPsy درخواست اطلاعات تکمیلی دارد." else "BotPsy multi-turn tool execution",
+            clarification != null,
+            if (clarification != null) listOf(clarification) else emptyList(),
+            planned,
+            rawTurns.toString()
+        )
+        logs.info("اجرای BotPsy پایان یافت؛ status=" + status + " | tool_calls=" + executed.size)
+        report(request, rawTurns.toString(), finalPlan, executed, status, performance)
+    }
+
     private fun buildPrompt(request: String): String {
         val botPsy = loadedPath?.let { File(it).name.contains("botpsy", ignoreCase = true) } == true
         return if (botPsy) buildBotPsyPrompt(request) else buildLegacyJsonPrompt(request)
@@ -167,12 +343,8 @@ Return tool calls only, using exactly this format for every call:
 </function>
 </tool_call>
 Do not invent tools, fields, customer records, products, prices, or successful results.
-For an invoice request, emit these five tool calls in this exact order:
-1. find_customer(name)
-2. find_product(name, quantity, unit_price_toman)
-3. calculate_total(quantity, unit_price_toman)
-4. create_invoice()
-5. confirm_invoice(expected_customer_name, expected_product_name, expected_total_toman)
+For an invoice request, emit ONE next tool call only, then wait for its tool_response before choosing the next call.
+Required order: find_customer(name), find_product(name, quantity, unit_price_toman), calculate_total(quantity, unit_price_toman), create_invoice(), confirm_invoice(expected_customer_name, expected_product_name, expected_total_toman).
 Use integer Toman values with no separators for numeric parameters.
 The customer, product, quantity, and price must match the user's request exactly.
 If any required value is missing or ambiguous, do not call tools; return a concise clarification question as plain text.
