@@ -257,10 +257,22 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     failed = true
                     break
                 }
-                planned += step
+                // Complete deterministic fields from the user's original request when the
+                // model omits them. Never invent a price: only use an explicit amount in the request.
+                val executionStep = if (step.tool == "find_product") {
+                    val args = JSONObject(step.arguments.toString())
+                    if (!args.has("quantity") && Regex("(یک|یه|يك|1)\\s*(عدد|سرویس|ست)?").containsMatchIn(request)) {
+                        args.put("quantity", 1)
+                    }
+                    if (!args.has("unit_price_toman")) {
+                        extractExplicitTomanAmount(request)?.let { args.put("unit_price_toman", it) }
+                    }
+                    PlannedStep(step.id, step.tool, args)
+                } else step
+                planned += executionStep
                 logs.info("اجرای ابزار BotPsy: " + step.tool)
                 val result = try {
-                    tools.execute(step)
+                    tools.execute(executionStep)
                 } catch (t: Throwable) {
                     logs.error("استثنا در ابزار " + step.tool, t)
                     failed = true
@@ -324,6 +336,26 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         )
         logs.info("اجرای BotPsy پایان یافت؛ status=" + status + " | tool_calls=" + executed.size)
         report(request, rawTurns.toString(), finalPlan, executed, status, performance)
+    }
+
+    /** Extract an unambiguous price explicitly stated in the user's request. */
+    private fun extractExplicitTomanAmount(text: String): Long? {
+        val normalized = text
+            .replace('۰', '0').replace('۱', '1').replace('۲', '2').replace('۳', '3')
+            .replace('۴', '4').replace('۵', '5').replace('۶', '6').replace('۷', '7')
+            .replace('۸', '8').replace('۹', '9')
+            .replace('٠', '0').replace('١', '1').replace('٢', '2').replace('٣', '3')
+            .replace('٤', '4').replace('٥', '5').replace('٦', '6').replace('٧', '7')
+            .replace('٨', '8').replace('٩', '9')
+        val million = Regex("(\\d+)\\s*میلیون").find(normalized)?.groupValues?.get(1)?.toLongOrNull()
+        val thousand = Regex("(\\d+)\\s*هزار").find(normalized)?.groupValues?.get(1)?.toLongOrNull()
+        if (million != null || thousand != null) {
+            val total = (million ?: 0L) * 1_000_000L + (thousand ?: 0L) * 1_000L
+            if (total > 0L && normalized.contains("تومان")) return total
+        }
+        val numeric = Regex("(\\d[\\d,،]*)\\s*تومان").find(normalized)
+            ?.groupValues?.get(1)?.replace(",", "")?.replace("،", "")?.toLongOrNull()
+        return numeric?.takeIf { it > 0L }
     }
 
     private fun buildPrompt(request: String): String {
