@@ -382,6 +382,25 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             for (parsedStep in plan.steps) {
                 val step = parsedStep.copy(id = (planned.size + 1).toString())
                 planned += step
+                if (step.tool == "confirm_invoice") {
+                    reviewAttempts++
+                    val gate = reviewFinalResult(
+                        request, "", "PENDING_CONFIRMATION", planned, executed, "PRE_CONFIRMATION"
+                    )
+                    finalReview = gate
+                    val gateApproved = gate.optString("decision") == "APPROVE" &&
+                        gate.optBoolean("execution_consistent", false)
+                    if (!gateApproved) {
+                        logs.warn("بازبین مستقل پیش از تأیید فاکتور مغایرت یافت؛ اجرای confirm_invoice متوقف و بازخورد به BotPsy برگردانده شد.")
+                        history += toolResponse(
+                            ToolResult(false, "Independent reviewer blocked confirmation. Correct the request/evidence mismatch using any valid route, then try again.", gate),
+                            "review_feedback"
+                        )
+                        shouldReplan = true
+                        if (reviewAttempts >= 3) failed = true
+                        break
+                    }
+                }
                 // A failed call is remembered only for the current tool-state version.
                 // Once another tool succeeds, the model may legitimately retry it.
                 val signature = "$toolStateVersion|${step.tool}|${step.arguments}"
@@ -492,12 +511,14 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         candidateAnswer: String,
         executionStatus: String,
         planned: List<PlannedStep>,
-        executed: List<JSONObject>
+        executed: List<JSONObject>,
+        reviewStage: String = "FINAL_RESULT"
     ): JSONObject {
         val evidence = JSONObject()
             .put("original_user_request", request)
             .put("candidate_final_answer", candidateAnswer)
             .put("execution_status", executionStatus)
+            .put("review_stage", reviewStage)
             .put("planned_steps", JSONArray(planned.map {
                 JSONObject().put("id", it.id).put("tool", it.tool).put("arguments", it.arguments)
             }))
@@ -508,6 +529,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             append("<|im_start|>system\n")
             append("""You are an independent final-result reviewer. This is a new, stateless review: you have no conversation history or memory. Use only the evidence in the next message.
 Audit the candidate against the ORIGINAL USER REQUEST and actual executed tool results, not merely against the model's plan. You do not execute tools and must not invent facts.
+The evidence includes review_stage. For PRE_CONFIRMATION, audit the pending confirm_invoice arguments against the original request and all preceding executed tool results. Decide whether confirmation is safe BEFORE the confirmation tool runs; do not require a final answer, and leave corrected_final_answer empty when approved. Reject any missing or mismatched amount, product/model, customer, or quantity and give BotPsy a precise retry_instruction. For FINAL_RESULT, also audit the candidate final answer.
 Carefully interpret the user's language, including Persian number words, Persian/Arabic digits, magnitude words such as thousand and million, currency units, full product model names, customer names, quantity, and requested action. Compare the meaning and scale of amounts in the request with product arguments, calculated totals, invoice data, and final answer. For example, a phrase meaning 61 million and 800 thousand Toman means 61,800,000 Toman, not 61,800 Toman. This is a general language-understanding task, not a special-case rule.
 Check that complete product names and model/variant suffixes are preserved; customer, quantity, unit price, total, and action status agree; and simulated actions are never described as real-world actions.
 If any material fact in executed evidence conflicts with or omits a fact required by the original request, choose REJECT, set execution_consistent=false, list each concrete mismatch in issues, and provide a precise retry_instruction for BotPsy. BotPsy will receive your feedback and choose how to correct its own plan and tool calls.
@@ -544,7 +566,9 @@ Return exactly one JSON object with fields: decision (APPROVE, REVISE, REJECT), 
             require(parsed.optJSONArray("issues") != null) { "Reviewer omitted issues array." }
             if (decision != "REJECT") {
                 require(parsed.optBoolean("execution_consistent")) { "Reviewer could not verify execution consistency." }
-                require(parsed.optString("corrected_final_answer").isNotBlank()) { "Reviewer omitted corrected_final_answer." }
+                if (reviewStage == "FINAL_RESULT") {
+                    require(parsed.optString("corrected_final_answer").isNotBlank()) { "Reviewer omitted corrected_final_answer." }
+                }
             } else {
                 require(!parsed.optBoolean("execution_consistent")) { "Reviewer rejected without marking execution inconsistent." }
                 require(parsed.optJSONArray("issues")!!.length() > 0) { "Reviewer rejected without concrete issues." }
