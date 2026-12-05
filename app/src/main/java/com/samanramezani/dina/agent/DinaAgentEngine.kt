@@ -194,6 +194,9 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         var decodeMs = 0L
         var clarification: String? = null
         var finalAnswer: String? = null
+        var candidateFinalAnswer: String? = null
+        var finalReview: JSONObject? = null
+        var reviewAttempts = 0
         var failed = false
         var completed = false
         var parseFailures = 0
@@ -314,6 +317,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 break
             }
             if (plan.finalAnswer != null) {
+                candidateFinalAnswer = plan.finalAnswer
                 val invoiceStatus = tools.currentInvoiceStatus()
                 val goalSatisfied = when {
                     invoiceGoalRequested && explicitlyRequestsSend -> invoiceStatus == "SENT_SIMULATED"
@@ -322,7 +326,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     else -> true
                 }
                 if (!goalSatisfied) {
-                    logs.warn("BotPsy پاسخ نهایی داد اما وضعیت ابزارها هنوز هدف کاربر را برآورده نمی‌کند؛ فرصت ادامه داده می‌شود.")
+                    logs.warn("BotPsy پاسخ نهایی داد اما هدف اجرایی کامل نیست؛ فرصت ادامه داده می‌شود.")
                     history += assistantHistory(raw)
                     val expected = when {
                         explicitlyRequestsSend -> "SENT_SIMULATED"
@@ -330,14 +334,37 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                         else -> "DRAFT_SIMULATED or a later invoice state"
                     }
                     history += toolResponse(
-                        ToolResult(false, "The requested invoice goal is not complete. Current invoice status=$invoiceStatus; required status=$expected. Continue using any valid tool sequence, or ask the user for missing information."),
+                        ToolResult(false, "The requested goal is not complete. Current invoice status=$invoiceStatus; required status=$expected. Continue with any valid tool sequence or ask for missing information."),
                         "goal_validation"
                     )
                     continue
                 }
-                finalAnswer = plan.finalAnswer
-                completed = true
-                logs.info("BotPsy پاسخ نهایی تولید کرد و وضعیت ابزارها هدف درخواست را تأیید می‌کند.")
+                reviewAttempts++
+                val review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), status, planned, executed)
+                finalReview = review
+                val decision = review.optString("decision")
+                val consistent = review.optBoolean("execution_consistent", false)
+                if (decision in setOf("APPROVE", "REVISE") && consistent) {
+                    finalAnswer = review.optString("corrected_final_answer").ifBlank { candidateFinalAnswer.orEmpty() }
+                    completed = true
+                    logs.info("بازبین نتیجه را تأیید کرد؛ decision=$decision | attempts=$reviewAttempts")
+                    break
+                }
+                if (reviewAttempts < 3) {
+                    logs.warn("بازبین مغایرت یا خطای بازبینی گزارش کرد؛ بازخورد برای اصلاح به BotPsy برمی‌گردد.")
+                    history += assistantHistory(raw)
+                    val feedback = JSONObject()
+                        .put("review_decision", decision)
+                        .put("execution_consistent", consistent)
+                        .put("issues", review.optJSONArray("issues") ?: JSONArray())
+                        .put("reason", review.optString("reason"))
+                        .put("retry_instruction", review.optString("retry_instruction").ifBlank { "Re-check the original request against every executed tool result. Correct any wrong or missing facts using any valid tool route, then return a new final answer for independent review." })
+                        .put("review_attempt", reviewAttempts)
+                    history += "<|im_start|>user\n<review_feedback>\n$feedback\n</review_feedback><|im_end|>\n"
+                    continue
+                }
+                failed = true
+                logs.error("بازبین پس از سه تلاش هنوز نتیجه را تأیید نکرد؛ پاسخ منتشر نمی‌شود.")
                 break
             }
             if (plan.steps.isEmpty()) {
@@ -434,41 +461,14 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         )
         logs.info("اجرای BotPsy پایان یافت؛ status=$status | tool_calls=${executed.size}")
         val output = JSONObject(report(request, rawTurns.toString(), finalPlan, executed, status, performance))
+        finalReview?.let { output.put("final_review", it) }
         if (completed) {
-            val review = reviewFinalResult(request, finalAnswer.orEmpty(), status, planned, executed)
-            output.put("final_review", review)
-            when (review.optString("decision")) {
-                "APPROVE" -> {
-                    if (review.optBoolean("execution_consistent")) {
-                        output.put("final_answer", review.optString("corrected_final_answer").ifBlank { finalAnswer.orEmpty() })
-                        output.put("status", "COMPLETED")
-                    } else {
-                        output.put("candidate_final_answer", finalAnswer ?: JSONObject.NULL)
-                        output.put("final_answer", JSONObject.NULL)
-                        output.put("status", "FAILED")
-                        logs.error("بازبین پاسخ را تأیید نکرد؛ شواهد اجرای ثبت‌شده با درخواست سازگار نیست.")
-                    }
-                }
-                "REVISE" -> {
-                    val corrected = review.optString("corrected_final_answer")
-                    if (review.optBoolean("execution_consistent") && corrected.isNotBlank()) {
-                        output.put("final_answer", corrected)
-                        output.put("status", "COMPLETED")
-                        logs.info("بازبین مستقل متن پاسخ نهایی را اصلاح کرد.")
-                    } else {
-                        output.put("candidate_final_answer", finalAnswer ?: JSONObject.NULL)
-                        output.put("final_answer", JSONObject.NULL)
-                        output.put("status", "FAILED")
-                        logs.error("بازبین اصلاح را لازم دانست اما سازگاری اجرا یا متن اصلاح‌شده تأیید نشد.")
-                    }
-                }
-                else -> {
-                    output.put("candidate_final_answer", finalAnswer ?: JSONObject.NULL)
-                    output.put("final_answer", JSONObject.NULL)
-                    output.put("status", "FAILED")
-                    logs.error("بازبین مستقل نتیجه را تأیید نکرد؛ گزارش با وضعیت FAILED ثبت شد.")
-                }
-            }
+            output.put("final_answer", finalAnswer ?: JSONObject.NULL)
+            output.put("status", "COMPLETED")
+        } else {
+            if (candidateFinalAnswer != null) output.put("candidate_final_answer", candidateFinalAnswer)
+            output.put("final_answer", JSONObject.NULL)
+            output.put("status", if (clarification != null) "NEEDS_INPUT" else "FAILED")
         }
         output.toString(2)
     }
