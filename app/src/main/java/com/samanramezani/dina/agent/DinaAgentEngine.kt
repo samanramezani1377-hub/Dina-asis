@@ -215,8 +215,11 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         }
 
         fun assistantHistory(raw: String): String {
-            val complete = if (raw.contains("</think>", ignoreCase = true)) raw else raw + "</think>\n\n"
-            return "<|im_start|>assistant\n<think>\n" + complete + "<|im_end|>\n"
+            val calls = Regex("<tool_call>.*?</tool_call>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                .findAll(raw).map { it.value.trim() }.toList()
+            val content = if (calls.isNotEmpty()) calls.joinToString("\n")
+                else raw.substringAfter("</think>", raw).trim()
+            return "<|im_start|>assistant\n" + content + "<|im_end|>\n"
         }
 
         fun currentConversation(): String =
@@ -320,7 +323,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 }
                 if (!goalSatisfied) {
                     logs.warn("BotPsy پاسخ نهایی داد اما وضعیت ابزارها هنوز هدف کاربر را برآورده نمی‌کند؛ فرصت ادامه داده می‌شود.")
-                    history += "<|im_start|>assistant\n<think>\n" + raw + "<|im_end|>\n"
+                    history += assistantHistory(raw)
                     val expected = when {
                         explicitlyRequestsSend -> "SENT_SIMULATED"
                         explicitlyRequestsConfirmation -> "CONFIRMED_SIMULATED"
@@ -339,7 +342,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             }
             if (plan.steps.isEmpty()) {
                 parseFailures++
-                history += "<|im_start|>assistant\n<think>\n" + raw + "<|im_end|>\n"
+                history += assistantHistory(raw)
                 history += toolResponse(
                     ToolResult(false, "No executable action was found. Choose an available tool or ask the user a concise clarification question."),
                     "validation"
@@ -347,9 +350,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 continue
             }
 
-            history += "<|im_start|>assistant\n<think>\n" + raw + "<|im_end|>\n"
+            history += assistantHistory(raw)
             var shouldReplan = false
-            for (step in plan.steps) {
+            for (parsedStep in plan.steps) {
+                val step = parsedStep.copy(id = (planned.size + 1).toString())
                 planned += step
                 // A failed call is remembered only for the current tool-state version.
                 // Once another tool succeeds, the model may legitimately retry it.
@@ -429,7 +433,112 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             finalAnswer
         )
         logs.info("اجرای BotPsy پایان یافت؛ status=$status | tool_calls=${executed.size}")
-        report(request, rawTurns.toString(), finalPlan, executed, status, performance)
+        val output = JSONObject(report(request, rawTurns.toString(), finalPlan, executed, status, performance))
+        if (completed) {
+            val review = reviewFinalResult(request, finalAnswer.orEmpty(), status, planned, executed)
+            output.put("final_review", review)
+            when (review.optString("decision")) {
+                "APPROVE" -> {
+                    output.put("final_answer", review.optString("corrected_final_answer").ifBlank { finalAnswer })
+                    output.put("status", "COMPLETED")
+                }
+                "REVISE" -> {
+                    val corrected = review.optString("corrected_final_answer")
+                    if (review.optBoolean("execution_consistent") && corrected.isNotBlank()) {
+                        output.put("final_answer", corrected)
+                        output.put("status", "COMPLETED")
+                        logs.info("بازبین مستقل متن پاسخ نهایی را اصلاح کرد.")
+                    } else {
+                        output.put("status", "FAILED")
+                        logs.error("بازبین اصلاح را لازم دانست اما سازگاری اجرا یا متن اصلاح‌شده تأیید نشد.")
+                    }
+                }
+                else -> {
+                    output.put("status", "FAILED")
+                    logs.error("بازبین مستقل نتیجه را تأیید نکرد؛ گزارش با وضعیت FAILED ثبت شد.")
+                }
+            }
+        }
+        output.toString(2)
+    }
+
+    /**
+     * A fresh, one-shot review inference. It receives only the original request and the
+     * final execution evidence; no BotPsy conversation/history is passed to this prompt.
+     * The currently loaded GGUF is reused because this runtime exposes one native model slot.
+     */
+    private suspend fun reviewFinalResult(
+        request: String,
+        candidateAnswer: String,
+        executionStatus: String,
+        planned: List<PlannedStep>,
+        executed: List<JSONObject>
+    ): JSONObject {
+        val evidence = JSONObject()
+            .put("original_user_request", request)
+            .put("candidate_final_answer", candidateAnswer)
+            .put("execution_status", executionStatus)
+            .put("planned_steps", JSONArray(planned.map {
+                JSONObject().put("id", it.id).put("tool", it.tool).put("arguments", it.arguments)
+            }))
+            .put("executed_steps", JSONArray(executed))
+            .put("simulation_only", true)
+            .put("real_accounting_system_touched", false)
+        val prompt = buildString {
+            append("<|im_start|>system\n")
+            append("""You are an independent final-result reviewer. This is a new, stateless review: you have no conversation history or memory. Use only the evidence in the next message.
+Check whether the candidate answer faithfully reflects the original request and the recorded tool results. Verify names, quantities, amounts, action status, and whether it claims any real-world action that was only simulated.
+Do not invent missing facts. Do not approve a factual mismatch. If only the wording is wrong and the execution evidence is consistent, provide a corrected concise answer. If the underlying execution is inconsistent or unsupported, reject it; do not pretend you repaired an executed action.
+Return exactly one JSON object with: decision (APPROVE, REVISE, or REJECT), execution_consistent (boolean), corrected_final_answer (string; required for APPROVE/REVISE), issues (array of concise strings), and reason (short string). No markdown and no extra text.""".trimIndent())
+            append("\n<|im_end|>\n<|im_start|>user\n")
+            append(evidence.toString())
+            append("\n<|im_end|>\n<|im_start|>assistant\n<think>\n")
+        }
+        val started = System.currentTimeMillis()
+        val raw = StringBuilder()
+        var stats: NativeGenerationStats? = null
+        return try {
+            NativeLlamaCpp.generate(
+                prompt = prompt,
+                maxTokens = 512,
+                temperature = 0.1f,
+                topK = 20,
+                topP = 0.9f,
+                minP = 0.0f,
+                grammar = null,
+                presencePenalty = 0.0f,
+                onStats = { stats = it }
+            ).collect { raw.append(it) }
+            val text = raw.toString()
+            val start = text.indexOf('{')
+            val end = text.lastIndexOf('}')
+            require(start >= 0 && end > start) { "Reviewer returned no JSON object." }
+            val parsed = JSONObject(text.substring(start, end + 1))
+            val decision = parsed.optString("decision").uppercase()
+            require(decision in setOf("APPROVE", "REVISE", "REJECT")) { "Reviewer returned an unknown decision." }
+            if (decision != "REJECT") {
+                require(parsed.optString("corrected_final_answer").isNotBlank()) { "Reviewer omitted corrected_final_answer." }
+            }
+            parsed.put("decision", decision)
+                .put("review_model", loadedPath?.let { File(it).name } ?: "Unknown GGUF")
+                .put("review_context", "fresh_single_turn_no_conversation_history")
+                .put("review_generation_ms", stats?.generationMs ?: JSONObject.NULL)
+                .put("review_output_tokens", stats?.generatedTokens ?: JSONObject.NULL)
+                .put("review_wall_time_ms", System.currentTimeMillis() - started)
+                .put("raw_review_output", text)
+            logs.info("بازبینی مستقل پایان یافت؛ decision=$decision | زمان=${System.currentTimeMillis() - started}ms")
+            parsed
+        } catch (t: Throwable) {
+            logs.error("بازبینی مستقل نتیجه ناموفق بود؛ نتیجه بدون تأیید نهایی نمی‌ماند.", t)
+            JSONObject()
+                .put("decision", "REVIEW_ERROR")
+                .put("execution_consistent", false)
+                .put("issues", JSONArray().put(t.message ?: "Reviewer inference or parsing failed"))
+                .put("reason", "Independent final review could not be completed.")
+                .put("review_model", loadedPath?.let { File(it).name } ?: "Unknown GGUF")
+                .put("review_context", "fresh_single_turn_no_conversation_history")
+                .put("review_wall_time_ms", System.currentTimeMillis() - started)
+        }
     }
 
     private fun buildPrompt(request: String): String {
@@ -444,7 +553,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         append(AgentToolRegistry.promptToolsJson())
         append("\n</tools>\n\n")
         append("""You are Dina, a local accounting task agent. Use only the functions defined above.
-Think before acting. Choose the next action based on the user's goal, available information, tool results, and each tool's documented prerequisites.
+Think before acting. Keep your reasoning concise and focused on new information and the next decision. Do not repeat, paraphrase, or narrate the full user request or previous tool results.
+Do not produce progress narration before a tool call. Use the thinking block for reasoning, then emit only the necessary tool call(s), one concise clarification question, or one concise final answer.
 Workflows are not fixed: choose any valid sequence that achieves the request. You may use a different correct route, omit unnecessary steps, or perform independent lookups in either order. Do not call a tool merely to follow a memorized sequence.
 For a multi-step task, you may return multiple tool calls in one response when their order and inputs are already clear. If an action depends on a tool result, call the needed tool and wait for its result before deciding the dependent action. Reassess after every tool response; no fixed sequence is required.
 Preserve all relevant facts from the complete original user request across every turn. Keep customer and product names in their original language and script, including complete product models and variants.
