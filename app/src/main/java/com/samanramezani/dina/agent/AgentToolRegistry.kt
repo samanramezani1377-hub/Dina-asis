@@ -35,11 +35,7 @@ object AgentToolRegistry {
             "unit_price_toman" to integerField("Optional positive unit price override in Toman.")
         )),
         Spec("create_invoice", "Create a simulated draft invoice from the currently selected customer and product. Requires successful customer and product lookups. Computes the total from the selected product, so calculate_total may be used first for an explicit check but is not a mandatory separate step.", linkedMapOf()),
-        Spec("confirm_invoice", "Validate and confirm the current simulated draft invoice against the expected customer name, product name, and total in Toman. Requires create_invoice to have succeeded.", linkedMapOf(
-            "expected_customer_name" to stringField("Exact customer name expected on the invoice."),
-            "expected_product_name" to stringField("Exact product name expected on the invoice."),
-            "expected_total_toman" to integerField("Expected total as an integer number of Toman.")
-        ), listOf("expected_customer_name", "expected_product_name", "expected_total_toman")),
+        Spec("confirm_invoice", "Confirm the current simulated draft invoice after the independent reviewer approves consistency with the original user request. Requires create_invoice to have succeeded.", linkedMapOf()),
         Spec("send_invoice", "Simulate sending an already confirmed invoice. This action is permitted only when the user explicitly requested sending. It never sends a real message.", linkedMapOf(
             "channel" to stringField("Optional simulated delivery channel.")
         ))
