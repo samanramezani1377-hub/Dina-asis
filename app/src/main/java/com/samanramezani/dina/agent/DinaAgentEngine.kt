@@ -257,22 +257,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     failed = true
                     break
                 }
-                // Complete deterministic fields from the user's original request when the
-                // model omits them. Never invent a price: only use an explicit amount in the request.
-                val executionStep = if (step.tool == "find_product") {
-                    val args = JSONObject(step.arguments.toString())
-                    if (!args.has("quantity") && Regex("(یک|یه|يك|1)\\s*(عدد|سرویس|ست)?").containsMatchIn(request)) {
-                        args.put("quantity", 1)
-                    }
-                    if (!args.has("unit_price_toman")) {
-                        extractExplicitTomanAmount(request)?.let { args.put("unit_price_toman", it) }
-                    }
-                    PlannedStep(step.id, step.tool, args)
-                } else step
-                planned += executionStep
+                planned += step
                 logs.info("اجرای ابزار BotPsy: " + step.tool)
                 val result = try {
-                    tools.execute(executionStep)
+                    tools.execute(step)
                 } catch (t: Throwable) {
                     logs.error("استثنا در ابزار " + step.tool, t)
                     failed = true
@@ -338,26 +326,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         report(request, rawTurns.toString(), finalPlan, executed, status, performance)
     }
 
-    /** Extract an unambiguous price explicitly stated in the user's request. */
-    private fun extractExplicitTomanAmount(text: String): Long? {
-        val normalized = text
-            .replace('۰', '0').replace('۱', '1').replace('۲', '2').replace('۳', '3')
-            .replace('۴', '4').replace('۵', '5').replace('۶', '6').replace('۷', '7')
-            .replace('۸', '8').replace('۹', '9')
-            .replace('٠', '0').replace('١', '1').replace('٢', '2').replace('٣', '3')
-            .replace('٤', '4').replace('٥', '5').replace('٦', '6').replace('٧', '7')
-            .replace('٨', '8').replace('٩', '9')
-        val million = Regex("(\\d+)\\s*میلیون").find(normalized)?.groupValues?.get(1)?.toLongOrNull()
-        val thousand = Regex("(\\d+)\\s*هزار").find(normalized)?.groupValues?.get(1)?.toLongOrNull()
-        if (million != null || thousand != null) {
-            val total = (million ?: 0L) * 1_000_000L + (thousand ?: 0L) * 1_000L
-            if (total > 0L && normalized.contains("تومان")) return total
-        }
-        val numeric = Regex("(\\d[\\d,،]*)\\s*تومان").find(normalized)
-            ?.groupValues?.get(1)?.replace(",", "")?.replace("،", "")?.toLongOrNull()
-        return numeric?.takeIf { it > 0L }
-    }
-
     private fun buildPrompt(request: String): String {
         val botPsy = loadedPath?.let { File(it).name.contains("botpsy", ignoreCase = true) } == true
         return if (botPsy) buildBotPsyPrompt(request) else buildLegacyJsonPrompt(request)
@@ -380,15 +348,6 @@ Return tool calls only, using exactly this format for every call:
 Do not invent tools, fields, customer records, products, prices, or successful results.
 For an invoice request, emit ONE next tool call only, then wait for its tool_response before choosing the next call.
 Required order: find_customer(name), find_product(name, quantity, unit_price_toman), calculate_total(quantity, unit_price_toman), create_invoice(), confirm_invoice(expected_customer_name, expected_product_name, expected_total_toman).
-For find_product, ALWAYS include all three parameters. Example:
-<tool_call>
-<function=find_product>
-<parameter=name>سرویس خواب اوونتوس</parameter>
-<parameter=quantity>1</parameter>
-<parameter=unit_price_toman>61800000</parameter>
-</function>
-</tool_call>
-Never omit quantity or unit_price_toman when they are stated or directly inferable from the user's request.
 Use integer Toman values with no separators for numeric parameters.
 The customer, product, quantity, and price must match the user's request exactly. Preserve names and product descriptions in the original language and script; never translate or shorten them. For a product with both a type and a model name, keep the full phrase (for example: سرویس خواب اوونتوس), not only the generic type. Treat a singular product phrase such as one service as quantity 1 unless the user states otherwise.
 If any required value is missing or ambiguous, do not call tools; return a concise clarification question as plain text.
