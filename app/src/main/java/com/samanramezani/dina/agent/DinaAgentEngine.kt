@@ -266,13 +266,13 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             try {
                 NativeLlamaCpp.generate(
                     prompt = conversation,
-                    maxTokens = 2048,
-                    temperature = 0.3f,
-                    topK = 20,
+                    maxTokens = 3072,
+                    temperature = 0.2f,
+                    topK = 40,
                     topP = 0.95f,
                     minP = 0.0f,
                     grammar = null,
-                    presencePenalty = 1.5f,
+                    presencePenalty = 0.0f,
                     onStats = { turnStats = it }
                 ).collect { turnOutput.append(it) }
             } catch (t: Throwable) {
@@ -566,8 +566,8 @@ Return exactly one JSON object with: decision (APPROVE, REVISE, or REJECT), exec
         append(AgentToolRegistry.promptToolsJson())
         append("\n</tools>\n\n")
         append("""You are Dina, a local accounting task agent. Use only the functions defined above.
-Think before acting. Keep your reasoning concise and focused on new information and the next decision. Do not repeat, paraphrase, or narrate the full user request or previous tool results.
-Do not produce progress narration before a tool call. Use the thinking block for reasoning, then emit only the necessary tool call(s), one concise clarification question, or one concise final answer.
+Think carefully and thoroughly before acting. Take enough reasoning time to interpret the full request, preserve entities and numeric magnitudes, compare alternatives, inspect tool results, and verify that the next action is justified. Do not truncate or rush reasoning merely to make responses shorter. Re-evaluate the complete original request after every tool result. Avoid circular repetition, but never omit a necessary verification step just to be brief.
+Do not produce progress narration before a tool call. Use the thinking block for full internal analysis. Keep externally visible tool calls, clarification questions, and final answers concise; concise output must not mean shallow reasoning.
 Workflows are not fixed: choose any valid sequence that achieves the request. You may use a different correct route, omit unnecessary steps, or perform independent lookups in either order. Do not call a tool merely to follow a memorized sequence.
 For a multi-step task, you may return multiple tool calls in one response when their order and inputs are already clear. If an action depends on a tool result, call the needed tool and wait for its result before deciding the dependent action. Reassess after every tool response; no fixed sequence is required.
 Preserve all relevant facts from the complete original user request across every turn. Keep customer and product names in their original language and script, including complete product models and variants.
