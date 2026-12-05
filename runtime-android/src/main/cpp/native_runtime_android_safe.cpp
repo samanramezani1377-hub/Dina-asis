@@ -262,7 +262,7 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeSetCacheDirectory(
 static void disable_speculative_runtime(const char * reason) {
     set_spec_phase("DISABLE_BEGIN");
     append_native_trace((std::string("SPECULATIVE_DISABLED reason=") + (reason ? reason : "unknown")).c_str());
-    if (g_spec && grammar_text.empty()) {
+    if (g_spec) {
         set_spec_phase("DISABLE_FREE_SPEC");
         common_speculative_free(g_spec);
         g_spec = nullptr;
