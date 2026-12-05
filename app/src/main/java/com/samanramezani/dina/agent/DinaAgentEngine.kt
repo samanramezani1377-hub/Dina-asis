@@ -389,11 +389,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         return if (botPsy) buildBotPsyPrompt(request) else buildLegacyJsonPrompt(request)
     }
 
-    /**
-     * BotPsy was fine-tuned for explicit XML-style tool calls. Keep the tool
-     * contract local and require a complete ordered call sequence across
-     * bounded turns; the parser still validates every tool/argument.
-     */
+    /** Build the official Qwen-style system/tools/user prefix with thinking enabled by the assistant prefix. */
     private fun buildBotPsyPrompt(request: String) = buildString {
         append("<|im_start|>system\n")
         append("# Tools\n\nYou have access to the following functions:\n\n<tools>\n")
@@ -404,7 +400,7 @@ Think before acting. Choose the next action based on the user's goal, available 
 Workflows are not fixed: choose any valid sequence that achieves the request. You may use a different correct route, omit unnecessary steps, or perform independent lookups in either order. Do not call a tool merely to follow a memorized sequence.
 For a multi-step task, make one next tool call at a time and wait for its tool response before deciding what to do next. After every tool response, reassess the task and choose the most appropriate next action; do not assume that a fixed next tool is mandatory.
 Preserve all relevant facts from the complete original user request across every turn. Keep names in their original language and script. Never invent values, tool results, records, or completed actions.
-Use the exact Qwen XML tool-call format and only declared function/parameter names. Include every required parameter. Do not add text after a tool call. You may reason before a tool call inside the thinking block.
+Use the exact Qwen XML tool-call format and only declared function/parameter names. Include every required parameter. Write numeric parameter values with ASCII digits. Do not add text after a tool call. You may reason before a tool call inside the thinking block.
 If a required value is missing or genuinely ambiguous, ask one concise clarification question instead of guessing. If a tool returns an error, understand the error, correct the call or choose another valid route; never repeat an identical failed call unchanged.
 Only call send_invoice when the user explicitly asks to send. The send tool itself requires a confirmed invoice.
 When the user's goal is complete, provide a concise final answer without another tool call. These are local simulated tools only; never claim that a real invoice, message, or external action was created, confirmed, or sent.""".trimIndent())
