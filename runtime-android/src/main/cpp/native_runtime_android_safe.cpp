@@ -120,28 +120,46 @@ static void publish_android_system_prefix_snapshot(const std::string & key,
 }
 
 static std::string g_active_model_cache_key;
+static std::string g_active_system_prefix_cache_key;
+static std::string g_cached_system_prefix_cache_key;
 static std::string make_android_model_cache_key(const std::string & path, uint32_t context_length) {
     struct stat st{}; const bool ok = ::stat(path.c_str(), &st) == 0;
     return path + "|size=" + std::to_string(ok ? (long long)st.st_size : -1LL) +
         "|mtime=" + std::to_string(ok ? (long long)st.st_mtime : -1LL) +
         "|ctx=" + std::to_string(context_length) + "|llama=" + AI_CHAT_LLAMA_CPP_SHA;
 }
+static std::string make_android_system_prefix_cache_key(
+        const std::string & model_key, const std::vector<llama_token> & tokens) {
+    uint64_t hash = 14695981039346656037ULL;
+    for (llama_token token : tokens) {
+        const uint32_t value = static_cast<uint32_t>(token);
+        for (int byte = 0; byte < 4; ++byte) {
+            hash ^= static_cast<uint8_t>((value >> (byte * 8)) & 0xffU);
+            hash *= 1099511628211ULL;
+        }
+    }
+    std::ostringstream key;
+    key << model_key << "|system-prefix-tokens=" << tokens.size()
+        << "|token-hash=" << std::hex << hash;
+    return key.str();
+}
 static void preserve_android_system_prefix_cache_for_active_model() {
-    if (g_active_model_cache_key.empty() || g_cached_system_prefix_tokens.empty() || g_cached_system_prefix_state.empty()) return;
-    publish_android_system_prefix_snapshot(g_active_model_cache_key, g_cached_system_prefix_tokens, g_cached_system_prefix_state);
+    if (g_cached_system_prefix_cache_key.empty() ||
+        g_cached_system_prefix_tokens.empty() || g_cached_system_prefix_state.empty()) return;
+    publish_android_system_prefix_snapshot(
+        g_cached_system_prefix_cache_key,
+        g_cached_system_prefix_tokens,
+        g_cached_system_prefix_state);
 }
 static void set_android_cache_model_key(const std::string & path, uint32_t context_length) {
     g_active_model_cache_key = make_android_model_cache_key(path, context_length);
-    clear_android_system_prefix_cache(); clear_android_turn_prefix_cache(); g_cached_prompt_tokens.clear();
-    if (g_system_prefix_snapshots.find(g_active_model_cache_key) == g_system_prefix_snapshots.end()) {
-        AndroidSystemPrefixSnapshot loaded;
-        if (read_android_prefix_snapshot_file(g_active_model_cache_key, loaded)) {
-            g_system_prefix_snapshots[g_active_model_cache_key] = std::move(loaded);
-            append_native_trace("NATIVE_KV_CACHE_DISK_LOAD status=OK");
-        } else {
-            append_native_trace("NATIVE_KV_CACHE_DISK_LOAD status=MISS_OR_INVALID");
-        }
-    }
+    g_active_system_prefix_cache_key.clear();
+    clear_android_system_prefix_cache();
+    clear_android_turn_prefix_cache();
+    g_cached_prompt_tokens.clear();
+    // System-prefix snapshots are loaded lazily after the exact prompt prefix is
+    // tokenized. A model may use multiple independent system prompts (agent/reviewer).
+    append_native_trace("NATIVE_KV_CACHE_MODEL_READY snapshots=lazy_multi_prefix");
 }
 // A second snapshot captures the conversation prefix before the final assistant marker.
 // It allows hybrid models to reuse the previous turn's full shared prefix without rollback.
@@ -158,6 +176,7 @@ static void clear_android_system_prefix_cache() {
     g_cached_system_prefix_state.clear();
     g_cached_system_prefix_model = nullptr;
     g_cached_system_prefix_context = nullptr;
+    g_cached_system_prefix_cache_key.clear();
 }
 
 static void clear_android_turn_prefix_cache() {
@@ -1049,6 +1068,16 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
     const size_t stable_turn_prefix_count = continuation_prefix_tokens > 0 &&
             static_cast<size_t>(continuation_prefix_tokens) < prompt_tokens.size()
             ? static_cast<size_t>(continuation_prefix_tokens) : 0;
+    g_active_system_prefix_cache_key = stable_prefix_count > 0
+            ? make_android_system_prefix_cache_key(
+                g_active_model_cache_key,
+                std::vector<llama_token>(prompt_tokens.begin(),
+                    prompt_tokens.begin() + static_cast<std::ptrdiff_t>(stable_prefix_count)))
+            : std::string();
+    if (g_cached_system_prefix_cache_key != g_active_system_prefix_cache_key) {
+        clear_android_system_prefix_cache();
+        g_cached_system_prefix_cache_key = g_active_system_prefix_cache_key;
+    }
     bool system_prefix_reused = false;
     bool turn_prefix_reused = false;
     bool cache_reused = false;
@@ -1084,20 +1113,34 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
             clear_android_turn_prefix_cache();
             llama_memory_clear(memory, true);
         }
-    } else if (hybrid_memory && !g_cached_turn_prefix_state.empty()) {
-        append_native_trace("NATIVE_KV_CACHE_TURN_PREFIX_INVALIDATED reason=prefix_changed");
-        clear_android_turn_prefix_cache();
+    } else if (hybrid_memory && stable_turn_prefix_count > 0 &&
+               !g_cached_turn_prefix_state.empty()) {
+        // A stage such as the stateless reviewer has no continuation prefix. Keep the
+        // main agent's snapshot resident so the next agent turn can restore it exactly.
+        append_native_trace("NATIVE_KV_CACHE_TURN_PREFIX_PRESERVED reason=independent_stage");
     }
 
-    // Restore this model's saved system prefix after switching away and back. Model file
-    // identity and context are keyed separately, and exact prefix tokens are checked below.
-    if (g_cached_system_prefix_state.empty() && !g_active_model_cache_key.empty() && stable_prefix_count > 0) {
-        const auto saved = g_system_prefix_snapshots.find(g_active_model_cache_key);
-        if (saved != g_system_prefix_snapshots.end() && saved->second.tokens.size() == stable_prefix_count &&
+    // Load the exact system prompt snapshot for this prompt family. Agent and reviewer
+    // system prompts are independent entries under the same model identity.
+    if (g_cached_system_prefix_state.empty() && !g_active_system_prefix_cache_key.empty()) {
+        auto saved = g_system_prefix_snapshots.find(g_active_system_prefix_cache_key);
+        if (saved == g_system_prefix_snapshots.end()) {
+            AndroidSystemPrefixSnapshot loaded;
+            if (read_android_prefix_snapshot_file(g_active_system_prefix_cache_key, loaded)) {
+                saved = g_system_prefix_snapshots.emplace(g_active_system_prefix_cache_key, std::move(loaded)).first;
+                append_native_trace("NATIVE_KV_CACHE_DISK_LOAD status=HIT");
+            } else {
+                append_native_trace("NATIVE_KV_CACHE_DISK_LOAD status=MISS");
+            }
+        }
+        if (saved != g_system_prefix_snapshots.end() &&
+            saved->second.tokens.size() == stable_prefix_count &&
             std::equal(saved->second.tokens.begin(), saved->second.tokens.end(), prompt_tokens.begin())) {
             g_cached_system_prefix_tokens = saved->second.tokens;
             g_cached_system_prefix_state = saved->second.state;
-            append_native_trace((std::string("NATIVE_KV_CACHE_MODEL_SNAPSHOT_FOUND tokens=") + std::to_string(stable_prefix_count)).c_str());
+            g_cached_system_prefix_cache_key = g_active_system_prefix_cache_key;
+            append_native_trace((std::string("NATIVE_KV_CACHE_SYSTEM_SNAPSHOT_FOUND tokens=") +
+                std::to_string(stable_prefix_count)).c_str());
         }
     }
     // Session-specific SYSTEM messages remain in the variable suffix and are never replayed.
@@ -1341,7 +1384,11 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
                             prompt_tokens.begin() + static_cast<std::ptrdiff_t>(stable_prefix_count));
                     g_cached_system_prefix_model = g_model;
                     g_cached_system_prefix_context = g_context;
-                    if (!g_active_model_cache_key.empty()) publish_android_system_prefix_snapshot(g_active_model_cache_key, g_cached_system_prefix_tokens, g_cached_system_prefix_state);
+                    g_cached_system_prefix_cache_key = g_active_system_prefix_cache_key;
+                    if (!g_cached_system_prefix_cache_key.empty()) publish_android_system_prefix_snapshot(
+                        g_cached_system_prefix_cache_key,
+                        g_cached_system_prefix_tokens,
+                        g_cached_system_prefix_state);
                     append_native_trace((std::string("NATIVE_KV_CACHE_SYSTEM_PREFIX_SAVED tokens=") +
                             std::to_string(stable_prefix_count) + " stateBytes=" +
                             std::to_string(copied)).c_str());
