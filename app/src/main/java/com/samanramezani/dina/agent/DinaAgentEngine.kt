@@ -341,8 +341,18 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     continue
                 }
                 reviewAttempts++
-                val review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed)
+                var review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed)
+                while (review.optString("decision") == "REVIEW_ERROR" && reviewAttempts < 3) {
+                    logs.warn("بازبینی مستقل به‌دلیل خطای اجرا یا قالب پاسخ کامل نشد؛ خود بازبین دوباره اجرا می‌شود.")
+                    reviewAttempts++
+                    review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed)
+                }
                 finalReview = review
+                if (review.optString("decision") == "REVIEW_ERROR") {
+                    failed = true
+                    logs.error("بازبینی مستقل پس از تلاش مجدد نیز قابل اجرا نبود؛ خطای زیرساختی به BotPsy به‌عنوان مغایرت محتوایی تحمیل نمی‌شود.")
+                    break
+                }
                 val decision = review.optString("decision")
                 val consistent = review.optBoolean("execution_consistent", false)
                 if (decision in setOf("APPROVE", "REVISE") && consistent) {
@@ -494,15 +504,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         output.toString(2)
     }
 
-    private val reviewerJsonGrammar = """
-        root ::= "{" ws "\"decision\"" ws ":" ws decision "," ws "\"execution_consistent\"" ws ":" ws boolean "," ws "\"corrected_final_answer\"" ws ":" ws string "," ws "\"issues\"" ws ":" ws string_array "," ws "\"reason\"" ws ":" ws string "," ws "\"retry_instruction\"" ws ":" ws string "}" ws
-        decision ::= "\"APPROVE\"" | "\"REVISE\"" | "\"REJECT\""
-        boolean ::= "true" | "false"
-        string_array ::= "[" ws (string (ws "," ws string)*)? ws "]"
-        string ::= "\"" [^"]* "\""
-        ws ::= [ \t\n]*
-    """.trimIndent()
-
     /**
      * A fresh, one-shot review inference. It receives only the original request and the
      * final execution evidence; no BotPsy conversation/history is passed to this prompt.
@@ -532,7 +533,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             append("""You are an independent final-result reviewer. This is a new, stateless review: you have no conversation history or memory. Use only the evidence in the next message.
 Audit the candidate against the ORIGINAL USER REQUEST and actual executed tool results, not merely against the model's plan. You do not execute tools and must not invent facts.
 The evidence includes review_stage. For PRE_CONFIRMATION, audit the pending confirm_invoice arguments against the original request and all preceding executed tool results. Only approve confirmation if the user explicitly requested confirmation and every material fact is supported. Decide whether confirmation is safe BEFORE the confirmation tool runs; do not require a final answer, and leave corrected_final_answer empty when approved. Reject any missing or mismatched amount, product/model, customer, or quantity and give BotPsy a precise retry_instruction. For FINAL_RESULT, also audit the candidate final answer.
-Carefully interpret the user's language, including Persian number words, Persian/Arabic digits, magnitude words such as thousand and million, currency units, full product model names, customer names, quantity, and requested action. Compare the meaning and scale of amounts in the request with product arguments, calculated totals, invoice data, and final answer. For example, a phrase meaning 61 million and 800 thousand Toman means 61,800,000 Toman, not 61,800 Toman. This is a general language-understanding task, not a special-case rule.
+Interpret the original request semantically and preserve all material information, including entities, quantities, numeric magnitudes, units, and requested actions. Compare the meaning and scale of every stated value with the actual tool arguments, tool results, derived values, and candidate answer. Do not infer missing values or normalize away meaningful distinctions.
 Check that complete product names and model/variant suffixes are preserved; customer, quantity, unit price, total, and action status agree; and simulated actions are never described as real-world actions.
 If any material fact in executed evidence conflicts with or omits a fact required by the original request, choose REJECT, set execution_consistent=false, list each concrete mismatch in issues, and provide a precise retry_instruction for BotPsy. BotPsy will receive your feedback and choose how to correct its own plan and tool calls.
 If execution is correct but candidate wording alone needs correction, choose REVISE, set execution_consistent=true, and provide a corrected concise answer.
@@ -553,7 +554,7 @@ Return exactly one JSON object with fields: decision (APPROVE, REVISE, REJECT), 
                 topK = 20,
                 topP = 0.9f,
                 minP = 0.0f,
-                grammar = reviewerJsonGrammar,
+                grammar = null,
                 presencePenalty = 0.0f,
                 onStats = { stats = it }
             ).collect { raw.append(it) }
