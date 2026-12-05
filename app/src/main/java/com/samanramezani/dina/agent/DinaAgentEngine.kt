@@ -180,9 +180,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val planned = mutableListOf<PlannedStep>()
         val executed = mutableListOf<JSONObject>()
         val tools = SimulatedAccountingTools()
-        val explicitlyRequestsSend = explicitlyRequestsSend(request)
+        val explicitlyRequestsSend = isSendExplicitlyRequested(request)
         val invoiceRequested = requestsInvoiceCreation(request)
-        val explicitlyRequestsConfirmation = explicitlyRequestsConfirmation(request)
+        val explicitlyRequestsConfirmation = isConfirmationExplicitlyRequested(request)
+        val invoiceGoalRequested = invoiceRequested || explicitlyRequestsSend || explicitlyRequestsConfirmation
         val attempted = mutableMapOf<String, ToolResult>()
         var toolStateVersion = 0
         var inputTokens = 0
@@ -311,8 +312,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             if (plan.finalAnswer != null) {
                 val invoiceStatus = tools.currentInvoiceStatus()
                 val goalSatisfied = when {
-                    invoiceRequested && explicitlyRequestsSend -> invoiceStatus == "SENT_SIMULATED"
-                    invoiceRequested && explicitlyRequestsConfirmation -> invoiceStatus == "CONFIRMED_SIMULATED" || invoiceStatus == "SENT_SIMULATED"
+                    invoiceGoalRequested && explicitlyRequestsSend -> invoiceStatus == "SENT_SIMULATED"
+                    invoiceGoalRequested && explicitlyRequestsConfirmation -> invoiceStatus == "CONFIRMED_SIMULATED" || invoiceStatus == "SENT_SIMULATED"
                     invoiceRequested -> invoiceStatus in setOf("DRAFT_SIMULATED", "CONFIRMED_SIMULATED", "SENT_SIMULATED")
                     else -> true
                 }
