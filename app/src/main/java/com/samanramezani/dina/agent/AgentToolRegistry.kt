@@ -4,8 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Single source of truth for model-visible tool contracts, argument validation,
- * and argument validation. Tool syntax is parsed after generation; no decoding grammar restricts model choices.
+ * Single source of truth for model-visible tool contracts and argument validation.
+ * Tool syntax is parsed after generation; no decoding grammar restricts model choices.
  */
 object AgentToolRegistry {
     private data class Spec(
