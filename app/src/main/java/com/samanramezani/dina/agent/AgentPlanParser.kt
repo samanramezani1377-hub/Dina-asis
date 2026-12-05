@@ -11,17 +11,19 @@ object AgentPlanParser {
 
     fun parse(modelOutput: String): AgentPlan {
         val calls = toolCallRegex.findAll(modelOutput).toList()
+        val callStarts = Regex("<tool_call>", RegexOption.IGNORE_CASE).findAll(modelOutput).count()
+        require(callStarts == calls.size) { "A tool_call block is incomplete; close every tool_call before returning." }
         if (calls.isNotEmpty()) {
             val steps = calls.mapIndexed { index, match ->
                 val body = match.groupValues[1]
-                val tool = functionRegex.find(body)?.groupValues?.get(1)
-                    ?: error("Tool call #${index + 1} has no function name.")
+                val functions = functionRegex.findAll(body).toList()
+                require(functions.size == 1) { "Tool call #${index + 1} must contain exactly one function name." }
+                val tool = functions.single().groupValues[1]
                 require(tool in allowedTools) { "Disallowed model tool: $tool" }
                 val args = JSONObject()
                 parameterRegex.findAll(body).forEach { parameter ->
                     val name = parameter.groupValues[1]
-                    val value = parameter.groupValues[2].trim()
-                        .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+                    val value = decodeXmlValue(parameter.groupValues[2].trim())
                     require(!args.has(name)) { "Duplicate parameter $name in $tool." }
                     args.put(name, coerceValue(name, value))
                 }
@@ -76,9 +78,25 @@ object AgentPlanParser {
         return AgentPlan(root.optString("summary", "Plan generated."), needs, questions, steps, modelOutput)
     }
 
+    private fun decodeXmlValue(raw: String): String {
+        // Decode ampersand last so an intentionally escaped entity is decoded only once.
+        return raw.replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&")
+    }
+
     private fun coerceValue(name: String, raw: String): Any {
         if (name in setOf("quantity", "unit_price_toman", "expected_total_toman")) {
-            return raw.replace(",", "").replace("_", "").toLongOrNull()
+            val asciiDigits = raw.map { ch ->
+                when (ch) {
+                    in '۰'..'۹' -> ('0'.code + (ch.code - '۰'.code)).toChar()
+                    in '٠'..'٩' -> ('0'.code + (ch.code - '٠'.code)).toChar()
+                    else -> ch
+                }
+            }.joinToString("")
+            return asciiDigits.replace(",", "").replace("_", "").replace("٬", "").toLongOrNull()
                 ?: error("Invalid numeric parameter $name: $raw")
         }
         if (raw.equals("true", true)) return true
