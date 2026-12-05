@@ -435,7 +435,8 @@ send_invoice را فقط وقتی اضافه کن که کاربر صریحاً �
     private fun report(request: String, raw: String, plan: AgentPlan, steps: List<JSONObject>, status: String, performance: JSONObject) =
         JSONObject().put("report_type", "DINA_AGENT_TEST_REPORT").put("status", status).put("request", request)
             .put("plan_summary", plan.summary).put("clarification_questions", JSONArray(plan.questions))
-            .put("final_answer", plan.finalAnswer ?: JSONObject.NULL)\n            .put("planned_steps", JSONArray(plan.steps.map {
+            .put("final_answer", plan.finalAnswer ?: JSONObject.NULL)
+            .put("planned_steps", JSONArray(plan.steps.map {
                 JSONObject().put("id", it.id).put("tool", it.tool).put("arguments", it.arguments)
             }))
             .put("executed_steps", JSONArray(steps)).put("raw_model_output", raw)
