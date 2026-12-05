@@ -166,7 +166,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val tools = SimulatedAccountingTools()
         val explicitlyRequestsSend = request.contains("ارسال") || request.contains("بفرست") ||
             request.contains("send", ignoreCase = true)
-        val invoiceRequested = request.contains("فاکتور") || request.contains("صورتحساب")
+        val invoiceRequested = request.contains("فاکتور") || request.contains("صورتحساب") ||
+            request.contains("invoice", ignoreCase = true)
         val explicitlyRequestsConfirmation = request.contains("تأیید") || request.contains("تایید") ||
             request.contains("confirm", ignoreCase = true)
         val attempted = mutableMapOf<String, ToolResult>()
