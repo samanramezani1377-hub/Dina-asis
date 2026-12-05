@@ -49,6 +49,24 @@ class SimulatedAccountingToolsTest {
         assertEquals("SIMULATED_ONLY", sent.data.getString("delivery_status"))
     }
 
+    @Test fun acceptsAlternativeLookupOrderAndDirectInvoiceCreation() {
+        val tools = SimulatedAccountingTools()
+        assertTrue(tools.execute(PlannedStep(
+            "1", "find_product",
+            JSONObject().put("name", "سرویس خواب اوونتوس")
+                .put("quantity", 1).put("unit_price_toman", 61_800_000L)
+        )).success)
+        assertTrue(tools.execute(PlannedStep(
+            "2", "find_customer", JSONObject().put("name", "آقای احمدی")
+        )).success)
+
+        // calculate_total is optional: create_invoice calculates the selected line itself.
+        val invoice = tools.execute(PlannedStep("3", "create_invoice", JSONObject()))
+        assertTrue(invoice.success)
+        assertEquals("DRAFT_SIMULATED", tools.currentInvoiceStatus())
+        assertEquals(61_800_000L, invoice.data.getLong("total_toman"))
+    }
+
     @Test fun rejectsFinalConfirmationWhenAmountDoesNotMatch() {
         val tools = SimulatedAccountingTools()
         assertTrue(tools.execute(PlannedStep(
