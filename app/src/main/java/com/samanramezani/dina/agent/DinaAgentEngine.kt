@@ -341,7 +341,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     continue
                 }
                 reviewAttempts++
-                val review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), status, planned, executed)
+                val review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed)
                 finalReview = review
                 val decision = review.optString("decision")
                 val consistent = review.optBoolean("execution_consistent", false)
