@@ -48,7 +48,7 @@ object AgentToolRegistry {
     fun names(): Set<String> = specs.map { it.name }.toSet()
 
     fun promptToolsJson(): String {
-        val tools = JSONArray()
+        val tools = mutableListOf<String>()
         specs.forEach { spec ->
             val properties = JSONObject()
             spec.properties.forEach { (name, schema) -> properties.put(name, schema) }
@@ -61,9 +61,10 @@ object AgentToolRegistry {
                 .put("name", spec.name)
                 .put("description", spec.description)
                 .put("parameters", parameters)
-            tools.put(JSONObject().put("type", "function").put("function", function))
+            tools += JSONObject().put("type", "function").put("function", function).toString()
         }
-        return tools.toString()
+        // The official Qwen template emits one JSON tool object per line, not a JSON array.
+        return tools.joinToString("\n")
     }
 
     /** Returns a human-readable validation error, or null when arguments match the schema. */
