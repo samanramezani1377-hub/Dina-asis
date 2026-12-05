@@ -80,7 +80,7 @@ object AgentPlanParser {
             val item = array!!.getJSONObject(i)
             val tool = item.getString("tool")
             require(tool in allowedTools) { "Disallowed model tool: $tool" }
-            val step = PlannedStep(item.optString("id", "step-" + (i + 1)), tool, item.optJSONObject("arguments") ?: JSONObject())
+            val step = PlannedStep((i + 1).toString(), tool, item.optJSONObject("arguments") ?: JSONObject())
             AgentToolRegistry.validate(step)?.let { error(it) }
             step
         }
