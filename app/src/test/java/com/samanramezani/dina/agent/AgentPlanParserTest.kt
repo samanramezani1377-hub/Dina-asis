@@ -81,12 +81,38 @@ class AgentPlanParserTest {
         AgentPlanParser.parse("<tool_call><function=find_product><parameter=name>سرویس خواب</parameter></function></tool_call>")
     }
 
-    @Test fun exposesAllToolSchemasAndConstrainedGrammar() {
+    @Test fun exposesToolSchemasWithoutConstrainingModelGeneration() {
         val schemas = AgentToolRegistry.promptToolsJson()
-        val grammar = AgentToolRegistry.botPsyGrammar()
         assertTrue(schemas.contains("calculate_total"))
         assertTrue(schemas.contains("expected_total_toman"))
-        assertTrue(grammar.contains("find-product"))
-        assertTrue(grammar.contains("send-invoice"))
+        assertTrue(schemas.contains("find_customer"))
+        assertTrue(schemas.contains("send_invoice"))
+    }
+
+    @Test fun parsesEscapedXmlValuesAndPersianDigitsWithoutGrammarConstraints() {
+        val raw = """
+            <tool_call>
+            <function=find_product>
+            <parameter=name>سرویس &lt;مدل&gt; &amp; تخت</parameter>
+            <parameter=quantity>۲</parameter>
+            <parameter=unit_price_toman>۶۱٬۸۰۰٬۰۰۰</parameter>
+            </function>
+            </tool_call>
+        """.trimIndent()
+        val step = AgentPlanParser.parse(raw).steps.single()
+        assertEquals("سرویس <مدل> & تخت", step.arguments.getString("name"))
+        assertEquals(2L, step.arguments.getLong("quantity"))
+        assertEquals(61800000L, step.arguments.getLong("unit_price_toman"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsAnUnclosedToolCallAndReturnsAParserErrorForModelFeedback() {
+        AgentPlanParser.parse("<tool_call><function=find_customer><parameter=name>احمدی</parameter></function>")
+    }
+
+    @Test fun allowsDirectInvoiceCreationWithoutASeparateCalculationStep() {
+        val step = AgentPlanParser.parse("<tool_call><function=create_invoice></function></tool_call>").steps.single()
+        assertEquals("create_invoice", step.tool)
+        assertTrue(step.arguments.length() == 0)
     }
 }
