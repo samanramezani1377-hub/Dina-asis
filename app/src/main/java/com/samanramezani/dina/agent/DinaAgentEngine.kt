@@ -26,8 +26,17 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     private fun explicitlyRequestsConfirmation(request: String): Boolean {
         val text = request.lowercase()
         val asks = Regex("(تأیید|تایید|confirm)").containsMatchIn(text)
-        val negated = Regex("(تأیید\\s*نکن|تایید\\s*نکن|تأیید\\s*نمی|تایید\\s*نمی|do\\s+not\\s+confirm|don't\\s+confirm)").containsMatchIn(text)
+        val negated = Regex("(تأیید\\s*نکن|تایید\\s*نکن|تأیید\\s*نمی|تایید\\s*نمی|تأیید\\s*نشود|تایید\\s*نشود|do\\s+not\\s+confirm|don't\\s+confirm)").containsMatchIn(text)
         return asks && !negated
+    }
+
+    private fun requestsInvoiceCreation(request: String): Boolean {
+        val text = request.trim().lowercase()
+        val mentionsInvoice = Regex("(فاکتور|صورتحساب|invoice)").containsMatchIn(text)
+        val createVerb = Regex("(بساز|بسازید|ایجاد|ثبت|صدور|صادر|تهیه|create|make|generate|issue)").containsMatchIn(text)
+        val shorthandTask = Regex("^(فاکتور|صورتحساب|invoice)(\\s|$)").containsMatchIn(text)
+        val negated = Regex("(فاکتور.*(نساز|ایجاد نکن)|صورتحساب.*(نساز|ایجاد نکن)|don't create.*invoice|do not create.*invoice)").containsMatchIn(text)
+        return mentionsInvoice && (createVerb || shorthandTask) && !negated
     }
 
     suspend fun loadModel(file: File, contextLength: Int = 8192) = withContext(Dispatchers.IO) {
@@ -133,8 +142,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 .put("success", result.success).put("summary", result.summary).put("data", result.data)
             if (!result.success) { failed = true; break }
         }
-        val invoiceRequest = request.contains("فاکتور") || request.contains("صورتحساب") ||
-            request.contains("invoice", ignoreCase = true)
+        val invoiceRequest = requestsInvoiceCreation(request)
         val createdSuccessfully = results.any {
             it.optString("tool") == "create_invoice" && it.optBoolean("success", false)
         }
@@ -173,8 +181,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val executed = mutableListOf<JSONObject>()
         val tools = SimulatedAccountingTools()
         val explicitlyRequestsSend = explicitlyRequestsSend(request)
-        val invoiceRequested = request.contains("فاکتور") || request.contains("صورتحساب") ||
-            request.contains("invoice", ignoreCase = true)
+        val invoiceRequested = requestsInvoiceCreation(request)
         val explicitlyRequestsConfirmation = explicitlyRequestsConfirmation(request)
         val attempted = mutableMapOf<String, ToolResult>()
         var toolStateVersion = 0
