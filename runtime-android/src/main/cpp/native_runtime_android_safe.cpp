@@ -935,7 +935,7 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
     const llama_vocab * vocab = llama_model_get_vocab(g_model);
     if (!vocab) { checkpoint("NATIVE_GENERATE_VOCAB_MISSING"); return 4; }
     const int n_prompt = -llama_tokenize(vocab, prompt_text.c_str(), prompt_text.size(), nullptr, 0, true, true);
-    if (g_spec) {
+    if (g_spec && grammar_text.empty()) {
         jclass spec_listener_class = env->GetObjectClass(listener);
         jmethodID spec_on_token = spec_listener_class ? env->GetMethodID(spec_listener_class, "onToken", "(Ljava/lang/String;)V") : nullptr;
         if (spec_on_token) {
