@@ -2,7 +2,7 @@ package com.samanramezani.dina.agent
 
 import org.json.JSONObject
 
-/** Parses Qwen-style XML tool calls or a normal final/clarification response. */
+/** Parses LFM3 XML tool calls or a normal final/clarification response. */
 object AgentPlanParser {
     private val allowedTools = AgentToolRegistry.names()
     private val toolCallRegex = Regex("<tool_call>(.*?)</tool_call>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
@@ -42,7 +42,7 @@ object AgentPlanParser {
                 AgentToolRegistry.validate(step)?.let { error(it) }
                 step
             }
-            return AgentPlan("BotPsy tool-call plan", false, emptyList(), steps, modelOutput)
+            return AgentPlan("LFM3 tool-call plan", false, emptyList(), steps, modelOutput)
         }
 
         val thinkStart = modelOutput.indexOf("<think>", ignoreCase = true)
@@ -62,12 +62,12 @@ object AgentPlanParser {
                 visible.startsWith("لطفاً") || visible.contains("مشخص کنید") || visible.contains("بفرمایید") ||
                 visible.contains("کدام") || visible.contains("چه مقدار")
             if (thinkEnd < 0 && !isQuestion) {
-                error("BotPsy thinking block ended before its closing token; output is incomplete.")
+                error("LFM3 thinking block ended before its closing token; output is incomplete.")
             }
             return if (isQuestion) {
-                AgentPlan("Clarification requested by BotPsy", true, listOf(visible), emptyList(), modelOutput)
+                AgentPlan("Clarification requested by LFM3", true, listOf(visible), emptyList(), modelOutput)
             } else {
-                AgentPlan("BotPsy final response", false, emptyList(), emptyList(), modelOutput, visible)
+                AgentPlan("LFM3 final response", false, emptyList(), emptyList(), modelOutput, visible)
             }
         }
 

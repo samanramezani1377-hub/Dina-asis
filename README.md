@@ -1,41 +1,41 @@
-# Dina Asis — Local Accounting Agent Test
+# Dina Asis — LFM3 Local Accounting Agent Test
 
 Android test harness for a local, offline accounting task agent. All accounting tools are mocked; no production accounting system, messaging service, payment gateway, or network API is called.
 
-## Test branch: BotPsy-0.8B
+## LFM3 test branch
 
-This branch adds a BotPsy model profile while retaining the existing Qwen JSON-plan path.
+This branch replaces the BotPsy model profile with **LiquidAI/LFM3-1.7B** while preserving the original BotPsy branch and the legacy JSON-plan path.
 
-- Model: [qvac/BotPsy-0.8B](https://huggingface.co/qvac/BotPsy-0.8B)
-- GGUF files: [qvac/BotPsy-0.8B-GGUFs](https://huggingface.co/qvac/BotPsy-0.8B-GGUFs)
-- Recommended first test: `botpsy-0.8b-q8_0.gguf` (~812 MB).
-- Smaller comparison: `botpsy-0.8b-q4_k_m-imat.gguf` (~529 MB).
-- The model is Dense Qwen3.5-family, not MoE.
-- The pinned llama.cpp revision is `9871df5911a03a813518bcd623ee2eba91bf32aa`; it contains the `qwen35` model implementation and recurrent/hybrid context handling.
-- Native runtime remains CPU-only for this agent app, arm64-v8a only, Vulkan disabled.
+- Model: [LiquidAI/LFM3-1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B)
+- GGUF repository: [LiquidAI/LFM3-1.7B-GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF)
+- First recommended phone test: **Q4_K_M** (about 1.05 GB); Q5_K_M (about 1.26 GB) is a higher-quality comparison.
+- Model architecture: LFM3 tri-hybrid (short convolutions + sliding-window and global attention), 1.73B parameters.
+- Native runtime is pinned to llama.cpp commit `19cce6919992fdffd92e0ac152caaf1e2b8f254e`, which adds LFM3-1.7B GGUF architecture support.
+- Native runtime remains CPU-only for this agent app, arm64-v8a only; Vulkan is disabled. The existing OpenCL build configuration is retained but the app requests zero GPU layers.
+- The model is text-only. The official language list does not include Persian, so Persian accounting accuracy must be measured rather than assumed.
 
-The app detects the BotPsy prompt profile from the selected GGUF filename containing `botpsy`. The model importer now preserves the selected filename instead of renaming every GGUF to a Qwen filename.
+The app selects the LFM3 profile when the imported GGUF filename contains `lfm3` (case-insensitive). Keep the original LFM3 model filename when importing it; do not rename it to a generic name.
 
-## BotPsy integration
+## LFM3 integration
 
-- BotPsy profile prompts for its XML-style `<tool_call>` / `<function=...>` / `<parameter=...>` format.
-- `AgentPlanParser` supports both the legacy JSON plan and BotPsy XML tool calls.
-- Numeric accounting arguments are parsed as integers; unknown tools and malformed numeric parameters are rejected.
-- Plain-text BotPsy responses are treated as clarification requests rather than being executed.
-- Invoice calls are checked for the exact ordered sequence: customer lookup, product lookup, total calculation, draft creation, and final confirmation.
-- `send_invoice` is accepted only when the user explicitly asks to send; the mock still does not contact anyone.
+- Uses LFM3's ChatML prefix, including the `<|startoftext|>` BOS token and the assistant `<think>` generation prefix.
+- Tool definitions are emitted as bare function-schema JSON objects inside `<tools>`, matching Liquid AI's chat template.
+- LFM3 XML tool calls use `<tool_call>`, `<function=name>`, and `<parameter=name>` blocks. Tool responses are fed back as `tool` messages wrapped in `<tool_response>`.
+- Assistant reasoning and tool-call content are retained in the conversation history between tool turns.
+- Numeric accounting arguments are parsed as integers; Persian/Arabic digits and thousands separators are normalized; unknown tools and malformed numeric parameters are rejected.
+- Invoice calls remain governed by the existing safety checks: sending is allowed only after an explicit user request, confirmation is checked by the independent reviewer, and all actions are simulated.
 - Reports include the actual selected GGUF filename and inference performance returned by llama.cpp.
 
-BotPsy now runs as a bounded multi-turn loop: the app executes one tool call, returns the simulated result in a `<tool_response>` user message, and lets the model choose the next action. The loop is capped at eight inference turns. The tests verify parser and safety contracts; only a real device run can establish model accuracy and latency.
+The agent runs a bounded multi-turn tool-use loop. It executes tool calls locally against synthetic data, returns each result to LFM3, and lets the model choose the next action. The tests verify parser, tool-schema, and safety contracts; only a real device run can establish model accuracy and latency.
 
 ## Install and test
 
-1. Download `botpsy-0.8b-q8_0.gguf` from the GGUF repository.
+1. Download `LFM3-1.7B-Q4_K_M.gguf` from the official GGUF repository (or choose Q5_K_M for a quality comparison).
 2. Transfer the file to the Android device.
 3. Build and install the debug APK from this branch.
 4. In Dina, choose the GGUF file and load it using CPU.
 5. Test a complete invoice request with explicit customer, product, quantity, and Toman amount.
-6. Review the report and execution logs. Compare Q8_0 with Q4_K_M using the same requests.
+6. Review the report and execution logs. Compare Q4_K_M and Q5_K_M using identical requests.
 
 Suggested test cases:
 - Complete invoice with all required fields.
@@ -43,10 +43,11 @@ Suggested test cases:
 - Multiple quantity and unit-price arithmetic.
 - Explicit send request (must simulate send only after confirmation).
 - Attempted unknown tool or mismatched confirmation values (must fail safely).
+- Persian numerals, Persian written numbers, and amounts with ambiguous Rial/Toman units.
 
 ## Build and CI
 
-GitHub Actions runs unit tests, Android lint, debug APK assembly, and verifies that the APK contains only the arm64-v8a native ABI. Pushes to `test/**` trigger the workflow.
+GitHub Actions runs unit tests, Android lint, debug APK assembly, and verifies that the APK contains only the arm64-v8a native ABI. Pushes to `test/**` and `lfm-3` trigger the workflow.
 
 Workflow: `.github/workflows/android.yml`
 

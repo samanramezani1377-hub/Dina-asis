@@ -90,6 +90,15 @@ class AgentPlanParserTest {
         AgentPlanParser.parse("<tool_call><function=find_product><parameter=name>سرویس خواب</parameter></function></tool_call>")
     }
 
+    @Test fun exposesLfm3ToolDefinitionsInTheExpectedBareFunctionShape() {
+        val first = JSONObject(AgentToolRegistry.promptToolsJsonLfm3().lineSequence().first())
+        assertEquals("find_customer", first.getString("name"))
+        assertTrue(first.has("description"))
+        assertTrue(first.has("parameters"))
+        assertFalse(first.has("type"))
+        assertFalse(first.has("function"))
+    }
+
     @Test fun exposesToolSchemasWithoutConstrainingModelGeneration() {
         val schemas = AgentToolRegistry.promptToolsJson()
         assertTrue(schemas.contains("calculate_total"))

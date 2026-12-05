@@ -63,6 +63,25 @@ object AgentToolRegistry {
         return tools.joinToString("\n")
     }
 
+    /** LFM3's chat template expects each tool definition as a bare function object inside <tools>. */
+    fun promptToolsJsonLfm3(): String {
+        val tools = specs.map { spec ->
+            val properties = JSONObject()
+            spec.properties.forEach { (name, schema) -> properties.put(name, schema) }
+            val parameters = JSONObject()
+                .put("type", "object")
+                .put("properties", properties)
+                .put("additionalProperties", false)
+            if (spec.required.isNotEmpty()) parameters.put("required", JSONArray(spec.required))
+            JSONObject()
+                .put("name", spec.name)
+                .put("description", spec.description)
+                .put("parameters", parameters)
+                .toString()
+        }
+        return tools.joinToString("\n")
+    }
+
     /** Returns a human-readable validation error, or null when arguments match the schema. */
     fun validate(step: PlannedStep): String? {
         val spec = specs.firstOrNull { it.name == step.tool }

@@ -167,15 +167,15 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     suspend fun executeRequest(request: String): String {
         check(loaded) { "ابتدا مدل GGUF را بارگذاری کن." }
         require(request.isNotBlank())
-        val botPsy = loadedPath?.let { File(it).name.contains("botpsy", ignoreCase = true) } == true
-        return if (botPsy) executeBotPsyRequest(request) else executeLegacyRequest(request)
+        val botPsy = loadedPath?.let { File(it).name.contains("lfm3", ignoreCase = true) } == true
+        return if (botPsy) executeLfm3Request(request) else executeLegacyRequest(request)
     }
 
-    /** BotPsy tool-use loop. Tool order is chosen by the model; tool contracts enforce prerequisites. */
-    private suspend fun executeBotPsyRequest(request: String): String = withContext(Dispatchers.IO) {
-        logs.info("شروع اجرای چندمرحله‌ای BotPsy")
+    /** LFM3 tool-use loop. Tool order is chosen by the model; tool contracts enforce prerequisites. */
+    private suspend fun executeLfm3Request(request: String): String = withContext(Dispatchers.IO) {
+        logs.info("شروع اجرای چندمرحله‌ای LFM3")
         val started = System.currentTimeMillis()
-        val basePrompt = buildBotPsyPrompt(request)
+        val basePrompt = buildLfm3Prompt(request)
         val history = mutableListOf<String>()
         val rawTurns = StringBuilder()
         val planned = mutableListOf<PlannedStep>()
@@ -213,15 +213,14 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 .put("success", result.success)
                 .put("summary", result.summary)
                 .put("data", result.data)
-            return "<|im_start|>user\n<tool_response>\n" + payload.toString() +
+            return "<|im_start|>tool\n<tool_response>\n" + payload.toString() +
                 "\n</tool_response><|im_end|>\n"
         }
 
         fun assistantHistory(raw: String): String {
-            val calls = Regex("<tool_call>.*?</tool_call>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-                .findAll(raw).map { it.value.trim() }.toList()
-            val content = if (calls.isNotEmpty()) calls.joinToString("\n")
-                else raw.substringAfter("</think>", raw).trim()
+            // LFM3 expects the assistant's thinking and XML tool-call content to remain
+            // in the same assistant turn so the next turn can preserve the tool-use trace.
+            val content = raw.trim().let { if (it.startsWith("<think>")) it else "<think>$it" }
             return "<|im_start|>assistant\n" + content + "<|im_end|>\n"
         }
 
@@ -233,14 +232,14 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             var tokens = runCatching { NativeLlamaCpp.countTokens(prompt) }.getOrDefault(0)
             if (tokens > inputBudget && history.isNotEmpty()) {
                 contextCompactions++
-                logs.warn("BotPsy context نزدیک سقف است؛ خلاصه ابزارها حفظ و تاریخچه قدیمی فشرده می‌شود.")
+                logs.warn("LFM3 context نزدیک سقف است؛ خلاصه ابزارها حفظ و تاریخچه قدیمی فشرده می‌شود.")
                 val recent = history.takeLast(4)
                 val summary = JSONObject()
                     .put("context_summary", "Original user request remains in the first user message. Preserve all facts and completed tool results below.")
                     .put("tool_history", JSONArray(executed))
                     .toString()
                 history.clear()
-                history += "<|im_start|>user\n<tool_response>\n" + summary +
+                history += "<|im_start|>tool\n<tool_response>\n" + summary +
                     "\n</tool_response><|im_end|>\n"
                 history.addAll(recent)
                 prompt = currentConversation()
@@ -248,13 +247,13 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 if (tokens > inputBudget && history.size > 2) {
                     val lastTwo = history.takeLast(2)
                     history.clear()
-                    history += "<|im_start|>user\n<tool_response>\n" + summary +
+                    history += "<|im_start|>tool\n<tool_response>\n" + summary +
                         "\n</tool_response><|im_end|>\n"
                     history.addAll(lastTwo)
                     prompt = currentConversation()
                     tokens = runCatching { NativeLlamaCpp.countTokens(prompt) }.getOrDefault(0)
                 }
-                logs.info("BotPsy context فشرده شد؛ ورودی جدید=$tokens توکن")
+                logs.info("LFM3 context فشرده شد؛ ورودی جدید=$tokens توکن")
             }
             return prompt
         }
@@ -264,15 +263,15 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             val promptTokens = runCatching { NativeLlamaCpp.countTokens(conversation) }.getOrDefault(0).coerceAtLeast(0)
             val maxOutputTokens = (contextLimit - promptTokens - 256).coerceAtLeast(256).coerceAtMost(3072)
             inputTokens += promptTokens
-            logs.info("BotPsy نوبت $turn/$maxTurns؛ input=$promptTokens | سقف ورودی=$inputBudget | سقف خروجی=$maxOutputTokens | grammar=off | presence_penalty=0.0")
+            logs.info("LFM3 نوبت $turn/$maxTurns؛ input=$promptTokens | سقف ورودی=$inputBudget | سقف خروجی=$maxOutputTokens | grammar=off | presence_penalty=0.0")
             val turnOutput = StringBuilder()
             var turnStats: NativeGenerationStats? = null
             try {
                 NativeLlamaCpp.generate(
                     prompt = conversation,
                     maxTokens = maxOutputTokens,
-                    temperature = 0.2f,
-                    topK = 40,
+                    temperature = 0.1f,
+                    topK = 50,
                     topP = 0.95f,
                     minP = 0.0f,
                     grammar = null,
@@ -280,22 +279,22 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     onStats = { turnStats = it }
                 ).collect { turnOutput.append(it) }
             } catch (t: Throwable) {
-                logs.error("خطا در تولید نوبت BotPsy شماره $turn", t)
+                logs.error("خطا در تولید نوبت LFM3 شماره $turn", t)
                 failed = true
                 break
             }
 
             val raw = turnOutput.toString()
-            rawTurns.append("\n\n--- BOTPSY TURN ").append(turn).append(" ---\n").append(raw)
+            rawTurns.append("\n\n--- LFM3 TURN ").append(turn).append(" ---\n").append(raw)
             turnStats?.let {
                 outputTokens += it.generatedTokens
                 generationMs += it.generationMs
                 prefillMs += it.prefillMs
                 decodeMs += it.decodeMs
-                logs.info("BotPsy نوبت $turn تمام شد؛ خروجی=${it.generatedTokens} توکن، decode=${it.decodeMs}ms")
+                logs.info("LFM3 نوبت $turn تمام شد؛ خروجی=${it.generatedTokens} توکن، decode=${it.decodeMs}ms")
             }
             if (raw.isBlank()) {
-                logs.error("BotPsy خروجی خالی تولید کرد.")
+                logs.error("LFM3 خروجی خالی تولید کرد.")
                 failed = true
                 break
             }
@@ -304,7 +303,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 AgentPlanParser.parse(raw)
             } catch (t: Throwable) {
                 parseFailures++
-                logs.error("خروجی BotPsy در نوبت $turn با قرارداد ابزارها سازگار نبود؛ فرصت اصلاح=$parseFailures", t)
+                logs.error("خروجی LFM3 در نوبت $turn با قرارداد ابزارها سازگار نبود؛ فرصت اصلاح=$parseFailures", t)
                 history += assistantHistory(raw)
                 val feedback = ToolResult(false,
                     "Invalid tool response: ${t.message ?: "schema or format error"}. Read the tool schemas and return one corrected valid tool call or a concise clarification question.")
@@ -314,7 +313,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
 
             if (plan.needsClarification) {
                 clarification = plan.questions.firstOrNull() ?: "برای ادامه اطلاعات بیشتری لازم است."
-                logs.warn("BotPsy اطلاعات تکمیلی درخواست کرد.")
+                logs.warn("LFM3 اطلاعات تکمیلی درخواست کرد.")
                 break
             }
             if (plan.finalAnswer != null) {
@@ -327,7 +326,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     else -> true
                 }
                 if (!goalSatisfied) {
-                    logs.warn("BotPsy پاسخ نهایی داد اما هدف اجرایی کامل نیست؛ فرصت ادامه داده می‌شود.")
+                    logs.warn("LFM3 پاسخ نهایی داد اما هدف اجرایی کامل نیست؛ فرصت ادامه داده می‌شود.")
                     history += assistantHistory(raw)
                     val expected = when {
                         explicitlyRequestsSend -> "SENT_SIMULATED"
@@ -350,7 +349,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 finalReview = review
                 if (review.optString("decision") == "REVIEW_ERROR") {
                     failed = true
-                    logs.error("بازبینی مستقل پس از تلاش مجدد نیز قابل اجرا نبود؛ خطای زیرساختی به BotPsy به‌عنوان مغایرت محتوایی تحمیل نمی‌شود.")
+                    logs.error("بازبینی مستقل پس از تلاش مجدد نیز قابل اجرا نبود؛ خطای زیرساختی به LFM3 به‌عنوان مغایرت محتوایی تحمیل نمی‌شود.")
                     break
                 }
                 val decision = review.optString("decision")
@@ -362,7 +361,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     break
                 }
                 if (reviewAttempts < 3) {
-                    logs.warn("بازبین مغایرت یا خطای بازبینی گزارش کرد؛ بازخورد برای اصلاح به BotPsy برمی‌گردد.")
+                    logs.warn("بازبین مغایرت یا خطای بازبینی گزارش کرد؛ بازخورد برای اصلاح به LFM3 برمی‌گردد.")
                     history += assistantHistory(raw)
                     val feedback = JSONObject()
                         .put("review_decision", decision)
@@ -402,7 +401,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     val gateApproved = gate.optString("decision") == "APPROVE" &&
                         gate.optBoolean("execution_consistent", false)
                     if (!gateApproved) {
-                        logs.warn("بازبین مستقل پیش از تأیید فاکتور مغایرت یافت؛ اجرای confirm_invoice متوقف و بازخورد به BotPsy برگردانده شد.")
+                        logs.warn("بازبین مستقل پیش از تأیید فاکتور مغایرت یافت؛ اجرای confirm_invoice متوقف و بازخورد به LFM3 برگردانده شد.")
                         history += toolResponse(
                             ToolResult(false, "Independent reviewer blocked confirmation. Correct the request/evidence mismatch using any valid route, then try again.", gate),
                             "review_feedback"
@@ -424,7 +423,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     step.tool == "send_invoice" && !explicitlyRequestsSend ->
                         ToolResult(false, "Sending is not permitted because the user did not explicitly request sending.")
                     else -> {
-                        logs.info("اجرای ابزار BotPsy: ${step.tool} | arguments=${step.arguments}")
+                        logs.info("اجرای ابزار LFM3: ${step.tool} | arguments=${step.arguments}")
                         tools.execute(step).also { result ->
                             attempted[signature] = result
                             if (result.success) toolStateVersion++
@@ -454,7 +453,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
 
         if (!completed && clarification == null && !failed) {
             failed = true
-            logs.error("BotPsy به سقف ایمنی $maxTurns نوبت رسید، بدون پاسخ نهایی یا تکمیل معتبر.")
+            logs.error("LFM3 به سقف ایمنی $maxTurns نوبت رسید، بدون پاسخ نهایی یا تکمیل معتبر.")
         }
         val status = when {
             failed -> "FAILED"
@@ -470,7 +469,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("decode_ms", decodeMs)
             .put("generation_tokens_per_second", if (generationMs > 0) outputTokens * 1000.0 / generationMs else JSONObject.NULL)
             .put("decode_tokens_per_second", if (decodeMs > 0) outputTokens * 1000.0 / decodeMs else JSONObject.NULL)
-            .put("tool_turns", rawTurns.toString().split("--- BOTPSY TURN ").size - 1)
+            .put("tool_turns", rawTurns.toString().split("--- LFM3 TURN ").size - 1)
             .put("tool_calls", executed.size)
             .put("tool_failures", toolFailures)
             .put("parse_failures", parseFailures)
@@ -478,19 +477,19 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("context_input_budget", inputBudget)
             .put("context_compactions", contextCompactions)
             .put("review_attempts", reviewAttempts)
-            .put("chat_template", "qwen3.5_botpsy_thinking")
+            .put("chat_template", "lfm3_chatml_xml_thinking")
             .put("grammar_constrained_decoding", false)
             .put("sampling", JSONObject().put("temperature", 0.2).put("top_k", 40).put("top_p", 0.95).put("min_p", 0.0).put("presence_penalty", 0.0))
             .put("wall_time_ms", System.currentTimeMillis() - started)
         val finalPlan = AgentPlan(
-            if (clarification != null) "BotPsy درخواست اطلاعات تکمیلی دارد." else "BotPsy multi-turn tool execution",
+            if (clarification != null) "LFM3 درخواست اطلاعات تکمیلی دارد." else "LFM3 multi-turn tool execution",
             clarification != null,
             if (clarification != null) listOf(clarification) else emptyList(),
             planned,
             rawTurns.toString(),
             finalAnswer
         )
-        logs.info("اجرای BotPsy پایان یافت؛ status=$status | tool_calls=${executed.size}")
+        logs.info("اجرای LFM3 پایان یافت؛ status=$status | tool_calls=${executed.size}")
         val output = JSONObject(report(request, rawTurns.toString(), finalPlan, executed, status, performance))
         finalReview?.let { output.put("final_review", it) }
         if (completed) {
@@ -506,7 +505,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
 
     /**
      * A fresh, one-shot review inference. It receives only the original request and the
-     * final execution evidence; no BotPsy conversation/history is passed to this prompt.
+     * final execution evidence; no LFM3 conversation/history is passed to this prompt.
      * The currently loaded GGUF is reused because this runtime exposes one native model slot.
      */
     private suspend fun reviewFinalResult(
@@ -529,19 +528,19 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("simulation_only", true)
             .put("real_accounting_system_touched", false)
         val prompt = buildString {
-            append("<|im_start|>system\n")
+            append("<|startoftext|><|im_start|>system\n")
             append("""You are an independent final-result reviewer. This is a new, stateless review: you have no conversation history or memory. Use only the evidence in the next message.
 Audit the candidate against the ORIGINAL USER REQUEST and actual executed tool results, not merely against the model's plan. You do not execute tools and must not invent facts.
-The evidence includes review_stage. For PRE_CONFIRMATION, audit the pending confirm_invoice arguments against the original request and all preceding executed tool results. Only approve confirmation if the user explicitly requested confirmation and every material fact is supported. Decide whether confirmation is safe BEFORE the confirmation tool runs; do not require a final answer, and leave corrected_final_answer empty when approved. Reject any missing or mismatched amount, product/model, customer, or quantity and give BotPsy a precise retry_instruction. For FINAL_RESULT, also audit the candidate final answer.
+The evidence includes review_stage. For PRE_CONFIRMATION, audit the pending confirm_invoice arguments against the original request and all preceding executed tool results. Only approve confirmation if the user explicitly requested confirmation and every material fact is supported. Decide whether confirmation is safe BEFORE the confirmation tool runs; do not require a final answer, and leave corrected_final_answer empty when approved. Reject any missing or mismatched amount, product/model, customer, or quantity and give LFM3 a precise retry_instruction. For FINAL_RESULT, also audit the candidate final answer.
 Interpret the original request semantically and preserve all material information, including entities, quantities, numeric magnitudes, units, and requested actions. Compare the meaning and scale of every stated value with the actual tool arguments, tool results, derived values, and candidate answer. Do not infer missing values or normalize away meaningful distinctions.
 Check that complete product names and model/variant suffixes are preserved; customer, quantity, unit price, total, and action status agree; and simulated actions are never described as real-world actions.
-If any material fact in executed evidence conflicts with or omits a fact required by the original request, choose REJECT, set execution_consistent=false, list each concrete mismatch in issues, and provide a precise retry_instruction for BotPsy. BotPsy will receive your feedback and choose how to correct its own plan and tool calls.
+If any material fact in executed evidence conflicts with or omits a fact required by the original request, choose REJECT, set execution_consistent=false, list each concrete mismatch in issues, and provide a precise retry_instruction for LFM3. LFM3 will receive your feedback and choose how to correct its own plan and tool calls.
 If execution is correct but candidate wording alone needs correction, choose REVISE, set execution_consistent=true, and provide a corrected concise answer.
 Choose APPROVE only when both execution evidence and candidate answer faithfully match the original request.
 Return exactly one JSON object with fields: decision (APPROVE, REVISE, REJECT), execution_consistent (boolean), corrected_final_answer (string), issues (array of strings), reason (string), retry_instruction (string). Use an empty string when a field is not applicable. No markdown and no extra text.""".trimIndent())
             append("\n<|im_end|>\n<|im_start|>user\n")
             append(evidence.toString())
-            append("\n<|im_end|>\n<|im_start|>assistant\n<|channel|>final\n")
+            append("\n<|im_end|>\n<|im_start|>assistant\n<think></think>\n")
         }
         val started = System.currentTimeMillis()
         val raw = StringBuilder()
@@ -607,15 +606,15 @@ Return exactly one JSON object with fields: decision (APPROVE, REVISE, REJECT), 
     }
 
     private fun buildPrompt(request: String): String {
-        val botPsy = loadedPath?.let { File(it).name.contains("botpsy", ignoreCase = true) } == true
-        return if (botPsy) buildBotPsyPrompt(request) else buildLegacyJsonPrompt(request)
+        val botPsy = loadedPath?.let { File(it).name.contains("lfm3", ignoreCase = true) } == true
+        return if (botPsy) buildLfm3Prompt(request) else buildLegacyJsonPrompt(request)
     }
 
-    /** Build the official Qwen-style system/tools/user prefix with thinking enabled by the assistant prefix. */
-    private fun buildBotPsyPrompt(request: String) = buildString {
-        append("<|im_start|>system\n")
+    /** Build the official LFM3 system/tools/user prefix with thinking enabled by the assistant prefix. */
+    private fun buildLfm3Prompt(request: String) = buildString {
+        append("<|startoftext|><|im_start|>system\n")
         append("# Tools\n\nYou have access to the following functions:\n\n<tools>\n")
-        append(AgentToolRegistry.promptToolsJson())
+        append(AgentToolRegistry.promptToolsJsonLfm3())
         append("\n</tools>\n\n")
         append("""You are Dina, a local accounting task agent. Use only the functions defined above.
 Think carefully and thoroughly before acting. Take enough reasoning time to interpret the full request, preserve entities and numeric magnitudes, compare alternatives, inspect tool results, and verify that the next action is justified. Do not truncate or rush reasoning merely to make responses shorter. Re-evaluate the complete original request after every tool result. Avoid circular repetition, but never omit a necessary verification step just to be brief.
@@ -626,7 +625,7 @@ Preserve all relevant facts from the complete original user request across every
 Extract quantity from the requested number of items; a clearly singular purchase means quantity 1 unless another amount is stated. Do not guess when quantity is ambiguous.
 Extract the exact price from the original request. Interpret Persian and Arabic numerals and written Persian number expressions accurately. Tool price fields use integer Toman with ASCII digits; convert an explicitly stated Rial amount to Toman using the exact 10-to-1 relation. Never guess a missing price or currency scale; ask when it is ambiguous.
 Never invent values, tool results, records, or completed actions.
-Use the Qwen XML tool-call format and declared function/parameter names. Include required parameters and use ASCII digits for numeric values. Escape XML special characters in parameter values (for example &amp;, &lt;, &gt;, &quot;). You may return multiple tool_call blocks when appropriate. Do not claim completion in the same response as tool calls. You may reason before tool calls inside the thinking block.
+Use the LFM3 XML tool-call format and declared function/parameter names. Include required parameters and use ASCII digits for numeric values. Escape XML special characters in parameter values (for example &amp;, &lt;, &gt;, &quot;). You may return multiple tool_call blocks when appropriate. Do not claim completion in the same response as tool calls. You may reason before tool calls inside the thinking block.
 If a required value is missing or genuinely ambiguous, ask one concise clarification question instead of guessing. If a tool returns an error, understand the error, correct the call or choose another valid route; never repeat an identical failed call unchanged.
 Only call confirm_invoice when the user explicitly asks for confirmation; creating a draft does not imply confirmation. Only call send_invoice when the user explicitly asks to send. The send tool itself requires a confirmed invoice.
 When the user's goal is complete, provide a concise final answer without another tool call. These are local simulated tools only; never claim that a real invoice, message, or external action was created, confirmed, or sent.""".trimIndent())
@@ -636,7 +635,7 @@ When the user's goal is complete, provide a concise final answer without another
     }
 
     private fun buildLegacyJsonPrompt(request: String) = buildString {
-        append("<|im_start|>system\n")
+        append("<|startoftext|><|im_start|>system\n")
         append("""تو موتور برنامه‌ریز یک دستیار حسابداری آزمایشی هستی، نه چت‌بات.
 فقط یک شیء JSON معتبر برگردان؛ هیچ متن یا Markdown بیرون JSON ننویس.
 ابزارهای مجاز: find_customer, find_product, calculate_total, create_invoice, confirm_invoice, send_invoice.
