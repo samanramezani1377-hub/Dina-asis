@@ -380,6 +380,15 @@ Return tool calls only, using exactly this format for every call:
 Do not invent tools, fields, customer records, products, prices, or successful results.
 For an invoice request, emit ONE next tool call only, then wait for its tool_response before choosing the next call.
 Required order: find_customer(name), find_product(name, quantity, unit_price_toman), calculate_total(quantity, unit_price_toman), create_invoice(), confirm_invoice(expected_customer_name, expected_product_name, expected_total_toman).
+For find_product, ALWAYS include all three parameters. Example:
+<tool_call>
+<function=find_product>
+<parameter=name>سرویس خواب اوونتوس</parameter>
+<parameter=quantity>1</parameter>
+<parameter=unit_price_toman>61800000</parameter>
+</function>
+</tool_call>
+Never omit quantity or unit_price_toman when they are stated or directly inferable from the user's request.
 Use integer Toman values with no separators for numeric parameters.
 The customer, product, quantity, and price must match the user's request exactly. Preserve names and product descriptions in the original language and script; never translate or shorten them. For a product with both a type and a model name, keep the full phrase (for example: سرویس خواب اوونتوس), not only the generic type. Treat a singular product phrase such as one service as quantity 1 unless the user states otherwise.
 If any required value is missing or ambiguous, do not call tools; return a concise clarification question as plain text.
