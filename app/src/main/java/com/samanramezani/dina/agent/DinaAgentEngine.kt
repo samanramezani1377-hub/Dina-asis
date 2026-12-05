@@ -177,6 +177,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             request.contains("invoice", ignoreCase = true)
         val explicitlyRequestsConfirmation = explicitlyRequestsConfirmation(request)
         val attempted = mutableMapOf<String, ToolResult>()
+        var toolStateVersion = 0
         var inputTokens = 0
         var outputTokens = 0
         var generationMs = 0L
@@ -341,26 +342,22 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             var shouldReplan = false
             for (step in plan.steps) {
                 planned += step
-                val signature = step.tool + "|" + step.arguments.toString()
+                // A failed call is remembered only for the current tool-state version.
+                // Once another tool succeeds, the model may legitimately retry it.
+                val signature = "$toolStateVersion|${step.tool}|${step.arguments}"
                 val result = when {
-                    step.tool == "send_invoice" && !explicitlyRequestsSend ->
-                        ToolResult(false, "Sending is not permitted because the user did not explicitly request sending.")
                     attempted.containsKey(signature) -> {
                         val previous = attempted[signature]!!
                         if (previous.success) previous
-                        else ToolResult(false, "This exact tool call already failed. Do not repeat it unchanged; correct its arguments or choose another valid action.")
+                        else ToolResult(false, "This exact call already failed while tool state was unchanged. Change its arguments or update the required state before retrying.")
                     }
+                    step.tool == "send_invoice" && !explicitlyRequestsSend ->
+                        ToolResult(false, "Sending is not permitted because the user did not explicitly request sending.")
                     else -> {
                         logs.info("اجرای ابزار BotPsy: ${step.tool} | arguments=${step.arguments}")
                         tools.execute(step).also { result ->
-                            if (result.success && step.tool in setOf("find_customer", "find_product", "calculate_total")) {
-                                attempted.keys.removeAll {
-                                    it.startsWith("create_invoice|") || it.startsWith("confirm_invoice|") || it.startsWith("send_invoice|")
-                                }
-                            }
-                            if (result.success && step.tool in setOf("create_invoice", "confirm_invoice", "send_invoice")) {
-                                attempted[signature] = result
-                            }
+                            attempted[signature] = result
+                            if (result.success) toolStateVersion++
                         }
                     }
                 }
