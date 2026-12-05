@@ -16,6 +16,22 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     fun isLoaded() = loaded
     fun loadedModelPath() = loadedPath
 
+    /** Count the immutable first system message so native llama.cpp can snapshot its real KV state. */
+    private fun systemPrefixTokenCount(prompt: String): Int {
+        val marker = "<|im_end|>"
+        val end = prompt.indexOf(marker)
+        if (end < 0) return 0
+        val systemPrefix = prompt.substring(0, end + marker.length)
+        return runCatching { NativeLlamaCpp.countTokens(systemPrefix) }.getOrDefault(0)
+            .coerceIn(0, (runCatching { NativeLlamaCpp.countTokens(prompt) }.getOrDefault(0) - 1).coerceAtLeast(0))
+    }
+
+    private fun cachedContinuationPrefixTokenCount(prefix: String, fullPrompt: String): Int {
+        val prefixTokens = runCatching { NativeLlamaCpp.countTokens(prefix) }.getOrDefault(0)
+        val fullTokens = runCatching { NativeLlamaCpp.countTokens(fullPrompt) }.getOrDefault(0)
+        return prefixTokens.takeIf { it > 0 && it < fullTokens } ?: 0
+    }
+
     private fun isSendExplicitlyRequested(request: String): Boolean {
         val text = request.lowercase()
         val asks = Regex("(ارسال|بفرست|send|deliver)").containsMatchIn(text)
@@ -79,7 +95,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             withContext(Dispatchers.IO) {
                 val output = StringBuilder()
                 logs.info("ارسال prompt به موتور llama.cpp؛ حداکثر خروجی=640 توکن")
+                val systemPrefixTokens = systemPrefixTokenCount(prompt)
+                logs.info("KV cache legacy prompt؛ systemPrefixTokens=$systemPrefixTokens")
                 NativeLlamaCpp.generate(prompt, 640, 0.1f, 40, 0.9f, 0.05f,
+                    cachePrefixTokens = systemPrefixTokens,
                     onStats = { generationStats = it }).collect { output.append(it) }
                 val stats = generationStats
                 if (stats != null) {
@@ -176,6 +195,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         logs.info("شروع اجرای چندمرحله‌ای LFM3")
         val started = System.currentTimeMillis()
         val basePrompt = buildLfm3Prompt(request)
+        val systemPrefixTokens = systemPrefixTokenCount(basePrompt)
+        logs.info("KV cache LFM3؛ persistentSystemPrefixTokens=$systemPrefixTokens")
         val history = mutableListOf<String>()
         val rawTurns = StringBuilder()
         val planned = mutableListOf<PlannedStep>()
@@ -263,8 +284,11 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             val conversation = compactContextIfNeeded()
             val promptTokens = runCatching { NativeLlamaCpp.countTokens(conversation) }.getOrDefault(0).coerceAtLeast(0)
             val maxOutputTokens = (contextLimit - promptTokens - 256).coerceAtLeast(256).coerceAtMost(3072)
+            val continuationPrefixTokens = cachedContinuationPrefixTokenCount(
+                basePrompt + history.joinToString(""), conversation
+            )
             inputTokens += promptTokens
-            logs.info("LFM3 نوبت $turn/$maxTurns؛ input=$promptTokens | سقف ورودی=$inputBudget | سقف خروجی=$maxOutputTokens | grammar=off | presence_penalty=0.0")
+            logs.info("LFM3 نوبت $turn/$maxTurns؛ input=$promptTokens | KV system=$systemPrefixTokens | KV continuation=$continuationPrefixTokens | سقف ورودی=$inputBudget | سقف خروجی=$maxOutputTokens | grammar=off | presence_penalty=0.0")
             val turnOutput = StringBuilder()
             var turnStats: NativeGenerationStats? = null
             try {
@@ -277,6 +301,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     minP = 0.0f,
                     grammar = null,
                     presencePenalty = 0.0f,
+                    cachePrefixTokens = systemPrefixTokens,
+                    continuationPrefixTokens = continuationPrefixTokens,
                     onStats = { turnStats = it }
                 ).collect { turnOutput.append(it) }
             } catch (t: Throwable) {
@@ -591,8 +617,11 @@ For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.
         val raw = StringBuilder()
         var stats: NativeGenerationStats? = null
         return try {
+            val reviewerSystemPrefixTokens = systemPrefixTokenCount(prompt)
+            logs.info("KV cache reviewer؛ persistentSystemPrefixTokens=$reviewerSystemPrefixTokens")
             NativeLlamaCpp.generate(prompt, 2048, 0.1f, 20, 0.9f, 0.0f,
                 grammar = reviewerJsonGrammar(), presencePenalty = 0.0f,
+                cachePrefixTokens = reviewerSystemPrefixTokens,
                 onStats = { stats = it }).collect { raw.append(it) }
             val text = raw.toString()
             val parsed = JSONObject(text.trim().substringBefore("<|im_end|>").trim())
