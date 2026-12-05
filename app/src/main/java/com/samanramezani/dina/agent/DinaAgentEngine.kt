@@ -439,8 +439,13 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             output.put("final_review", review)
             when (review.optString("decision")) {
                 "APPROVE" -> {
-                    output.put("final_answer", review.optString("corrected_final_answer").ifBlank { finalAnswer })
-                    output.put("status", "COMPLETED")
+                    if (review.optBoolean("execution_consistent")) {
+                        output.put("final_answer", review.optString("corrected_final_answer").ifBlank { finalAnswer.orEmpty() })
+                        output.put("status", "COMPLETED")
+                    } else {
+                        output.put("status", "FAILED")
+                        logs.error("بازبین پاسخ را تأیید نکرد؛ شواهد اجرای ثبت‌شده با درخواست سازگار نیست.")
+                    }
                 }
                 "REVISE" -> {
                     val corrected = review.optString("corrected_final_answer")
@@ -517,6 +522,8 @@ Return exactly one JSON object with: decision (APPROVE, REVISE, or REJECT), exec
             val decision = parsed.optString("decision").uppercase()
             require(decision in setOf("APPROVE", "REVISE", "REJECT")) { "Reviewer returned an unknown decision." }
             if (decision != "REJECT") {
+                require(parsed.has("execution_consistent")) { "Reviewer omitted execution_consistent." }
+                require(parsed.optBoolean("execution_consistent")) { "Reviewer could not verify execution consistency." }
                 require(parsed.optString("corrected_final_answer").isNotBlank()) { "Reviewer omitted corrected_final_answer." }
             }
             parsed.put("decision", decision)
