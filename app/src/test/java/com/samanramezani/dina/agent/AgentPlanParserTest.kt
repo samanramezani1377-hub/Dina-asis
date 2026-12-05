@@ -93,7 +93,7 @@ class AgentPlanParserTest {
     @Test fun exposesToolSchemasWithoutConstrainingModelGeneration() {
         val schemas = AgentToolRegistry.promptToolsJson()
         assertTrue(schemas.contains("calculate_total"))
-        assertTrue(schemas.contains("expected_total_toman"))
+        assertFalse(schemas.contains("expected_total_toman"))
         assertTrue(schemas.contains("find_customer"))
         assertTrue(schemas.contains("send_invoice"))
     }
