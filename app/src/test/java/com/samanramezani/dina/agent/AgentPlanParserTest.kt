@@ -15,6 +15,15 @@ class AgentPlanParserTest {
         AgentPlanParser.parse("""{"summary":"x","needs_clarification":false,"steps":[{"tool":"send_real_email","arguments":{}}]}""")
     }
 
+    @Test fun parserReassignsSequentialIdsInsteadOfTrustingRepeatedModelIds() {
+        val plan = AgentPlanParser.parse("""{"summary":"multi","needs_clarification":false,"steps":[
+            {"id":"1","tool":"find_customer","arguments":{"name":"اول"}},
+            {"id":"1","tool":"find_customer","arguments":{"name":"دوم"}},
+            {"id":"1","tool":"find_customer","arguments":{"name":"سوم"}}
+        ]}""")
+        assertEquals(listOf("1", "2", "3"), plan.steps.map { it.id })
+    }
+
     @Test fun acceptsJsonClarification() {
         val plan = AgentPlanParser.parse("""{"summary":"اطلاعات ناقص","needs_clarification":true,"clarification_questions":["نام مشتری چیست؟"],"steps":[]}""")
         assertTrue(plan.needsClarification)
