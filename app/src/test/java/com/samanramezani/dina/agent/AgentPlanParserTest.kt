@@ -48,7 +48,7 @@ class AgentPlanParserTest {
         AgentPlanParser.parse("<tool_call><function=transfer_money><parameter=amount>500</parameter></function></tool_call>")
     }
 
-    @Test(expected = IllegalArgumentException::class)
+    @Test(expected = IllegalStateException::class)
     fun rejectsAnIncompleteThinkingBlockSoTheAgentCanRetry() {
         AgentPlanParser.parse("<think>Let me inspect the available tools and decide what to call...")
     }
@@ -61,13 +61,13 @@ class AgentPlanParserTest {
     }
 
     @Test fun parsesAPlainFinalAnswerAfterThinking() {
-        val plan = AgentPlanParser.parse("reasoning</think>\\n\\nفاکتور آزمایشی آماده شد.")
+        val plan = AgentPlanParser.parse("reasoning</think>\n\nفاکتور آزمایشی آماده شد.")
         assertFalse(plan.needsClarification)
         assertEquals("فاکتور آزمایشی آماده شد.", plan.finalAnswer)
     }
 
     @Test fun allowsCalculateTotalWithoutOverrides() {
-        val plan = AgentPlanParser.parse("<tool_call><function=calculate_total>\\n</function></tool_call>")
+        val plan = AgentPlanParser.parse("<tool_call><function=calculate_total>\n</function></tool_call>")
         assertEquals("calculate_total", plan.steps.single().tool)
     }
 
