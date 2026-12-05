@@ -348,9 +348,12 @@ Return tool calls only, using exactly this format for every call:
 Do not invent tools, fields, customer records, products, prices, or successful results.
 For an invoice request, emit ONE next tool call only, then wait for its tool_response before choosing the next call.
 Required order: find_customer(name), find_product(name, quantity, unit_price_toman), calculate_total(quantity, unit_price_toman), create_invoice(), confirm_invoice(expected_customer_name, expected_product_name, expected_total_toman).
-Use integer Toman values with no separators for numeric parameters.
-The customer, product, quantity, and price must match the user's request exactly. Preserve names and product descriptions in the original language and script; never translate or shorten them. For a product with both a type and a model name, keep the full phrase (for example: سرویس خواب اوونتوس), not only the generic type. Treat a singular product phrase such as one service as quantity 1 unless the user states otherwise.
-If any required value is missing or ambiguous, do not call tools; return a concise clarification question as plain text.
+Before planning tool calls, extract every relevant field from the user's complete original request and retain those values throughout the task. Do not rely only on the latest tool response or the most recent assistant turn.
+For each find_product call, provide all required parameters: the complete product name, quantity, and unit_price_toman. Never omit a required parameter when its value is stated or unambiguously determined by the user's request.
+Preserve customer and product names in the original language and script; never translate, abbreviate, or replace a specific product name with a generic category. Keep the complete product description, including its model or variant.
+Determine quantity from the requested number of items. A clearly singular product purchase means quantity 1 unless the user specifies another quantity. Do not assume a quantity when the wording is genuinely ambiguous.
+Extract the exact price from the user's request and convert written number expressions and Persian or Arabic numerals into an integer Toman amount without separators. Preserve the stated currency and scale; do not confuse rial with toman, and do not calculate or guess a missing price. If the currency, amount, quantity, or product identity is ambiguous or absent, ask a concise clarification question instead of inventing a value.
+Before emitting each tool call, verify that its required fields are present, mutually consistent, and grounded in the original request. If any required value cannot be determined reliably, do not call that tool; ask for clarification.
 Only add send_invoice if the user explicitly requests sending. It must come after confirm_invoice.
 These are local simulated tools only. Never claim that a real invoice was created, confirmed, or sent.""".trimIndent())
         append("\n<|im_end|>\n<|im_start|>user\n")
