@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 /**
  * Single source of truth for model-visible tool contracts, argument validation,
- * and the optional llama.cpp grammar used for BotPsy calls.
+ * and argument validation. Tool syntax is parsed after generation; no decoding grammar restricts model choices.
  */
 object AgentToolRegistry {
     private data class Spec(
@@ -98,39 +98,4 @@ object AgentToolRegistry {
         return null
     }
 
-    /**
-     * GBNF constrains the response to a Qwen-style thinking block followed by
-     * either one schema-valid tool call or a normal final/clarification answer.
-     * Tool names and parameter names are closed sets; argument values remain free text.
-     */
-    fun botPsyGrammar(): String = """
-root ::= think-content "</think>" "\n\n" action
-think-content ::= think-char*
-think-char ::= [^<] | "<" [^/]
-action ::= tool-call | final-answer
-tool-call ::= "<tool_call>\n" function-call "</tool_call>"
-function-call ::= find-customer | find-product | calculate-total | create-invoice | confirm-invoice | send-invoice
-find-customer ::= "<function=find_customer>\n<parameter=name>\n" text "</parameter>\n</function>"
-find-product ::= "<function=find_product>\n" product-parameters "</function>"
-product-parameters ::= product-name product-quantity product-price | product-name product-price product-quantity | product-quantity product-name product-price | product-quantity product-price product-name | product-price product-name product-quantity | product-price product-quantity product-name
-product-name ::= "<parameter=name>\n" text "</parameter>\n"
-product-quantity ::= "<parameter=quantity>\n" number "</parameter>\n"
-product-price ::= "<parameter=unit_price_toman>\n" number "</parameter>\n"
-calculate-total ::= "<function=calculate_total>\n" calculate-parameters "</function>"
-calculate-parameters ::= calc-quantity | calc-price | calc-quantity calc-price | calc-price calc-quantity
-calc-quantity ::= "<parameter=quantity>\n" number "</parameter>\n"
-calc-price ::= "<parameter=unit_price_toman>\n" number "</parameter>\n"
-create-invoice ::= "<function=create_invoice>\n</function>"
-confirm-invoice ::= "<function=confirm_invoice>\n" confirm-parameters "</function>"
-confirm-parameters ::= confirm-customer confirm-product confirm-total | confirm-customer confirm-total confirm-product | confirm-product confirm-customer confirm-total | confirm-product confirm-total confirm-customer | confirm-total confirm-customer confirm-product | confirm-total confirm-product confirm-customer
-confirm-customer ::= "<parameter=expected_customer_name>\n" text "</parameter>\n"
-confirm-product ::= "<parameter=expected_product_name>\n" text "</parameter>\n"
-confirm-total ::= "<parameter=expected_total_toman>\n" number "</parameter>\n"
-send-invoice ::= "<function=send_invoice>\n</function>" | "<function=send_invoice>\n<parameter=channel>\n" text "</parameter>\n</function>"
-number ::= [0-9]+
-text ::= text-char+
-text-char ::= [^<] | "<" [^/]
-final-answer ::= final-char+
-final-char ::= [^<] | "<" [^/]
-""".trimIndent()
 }
