@@ -443,6 +443,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                         output.put("final_answer", review.optString("corrected_final_answer").ifBlank { finalAnswer.orEmpty() })
                         output.put("status", "COMPLETED")
                     } else {
+                        output.put("candidate_final_answer", finalAnswer ?: JSONObject.NULL)
+                        output.put("final_answer", JSONObject.NULL)
                         output.put("status", "FAILED")
                         logs.error("بازبین پاسخ را تأیید نکرد؛ شواهد اجرای ثبت‌شده با درخواست سازگار نیست.")
                     }
@@ -454,11 +456,15 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                         output.put("status", "COMPLETED")
                         logs.info("بازبین مستقل متن پاسخ نهایی را اصلاح کرد.")
                     } else {
+                        output.put("candidate_final_answer", finalAnswer ?: JSONObject.NULL)
+                        output.put("final_answer", JSONObject.NULL)
                         output.put("status", "FAILED")
                         logs.error("بازبین اصلاح را لازم دانست اما سازگاری اجرا یا متن اصلاح‌شده تأیید نشد.")
                     }
                 }
                 else -> {
+                    output.put("candidate_final_answer", finalAnswer ?: JSONObject.NULL)
+                    output.put("final_answer", JSONObject.NULL)
                     output.put("status", "FAILED")
                     logs.error("بازبین مستقل نتیجه را تأیید نکرد؛ گزارش با وضعیت FAILED ثبت شد.")
                 }
