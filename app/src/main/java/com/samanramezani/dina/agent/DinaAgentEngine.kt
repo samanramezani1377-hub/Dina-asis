@@ -473,6 +473,15 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         output.toString(2)
     }
 
+    private val reviewerJsonGrammar = """
+        root ::= "{" ws "\\"decision\\"" ws ":" ws decision "," ws "\\"execution_consistent\\"" ws ":" ws boolean "," ws "\\"corrected_final_answer\\"" ws ":" ws string "," ws "\\"issues\\"" ws ":" ws string_array "," ws "\\"reason\\"" ws ":" ws string "," ws "\\"retry_instruction\\"" ws ":" ws string "}" ws
+        decision ::= "\\"APPROVE\\"" | "\\"REVISE\\"" | "\\"REJECT\\""
+        boolean ::= "true" | "false"
+        string_array ::= "[" ws (string (ws "," ws string)*)? ws "]"
+        string ::= "\\"" [^"]* "\\""
+        ws ::= [ \\t\\n]*
+    """.trimIndent()
+
     /**
      * A fresh, one-shot review inference. It receives only the original request and the
      * final execution evidence; no BotPsy conversation/history is passed to this prompt.
@@ -498,12 +507,16 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val prompt = buildString {
             append("<|im_start|>system\n")
             append("""You are an independent final-result reviewer. This is a new, stateless review: you have no conversation history or memory. Use only the evidence in the next message.
-Check whether the candidate answer faithfully reflects the original request and the recorded tool results. Verify names, quantities, amounts, action status, and whether it claims any real-world action that was only simulated.
-Do not invent missing facts. Do not approve a factual mismatch. If only the wording is wrong and the execution evidence is consistent, provide a corrected concise answer. If the underlying execution is inconsistent or unsupported, reject it; do not pretend you repaired an executed action.
-Return exactly one JSON object with: decision (APPROVE, REVISE, or REJECT), execution_consistent (boolean), corrected_final_answer (string; required for APPROVE/REVISE), issues (array of concise strings), and reason (short string). No markdown and no extra text.""".trimIndent())
+Audit the candidate against the ORIGINAL USER REQUEST and actual executed tool results, not merely against the model's plan. You do not execute tools and must not invent facts.
+Carefully interpret the user's language, including Persian number words, Persian/Arabic digits, magnitude words such as thousand and million, currency units, full product model names, customer names, quantity, and requested action. Compare the meaning and scale of amounts in the request with product arguments, calculated totals, invoice data, and final answer. For example, a phrase meaning 61 million and 800 thousand Toman means 61,800,000 Toman, not 61,800 Toman. This is a general language-understanding task, not a special-case rule.
+Check that complete product names and model/variant suffixes are preserved; customer, quantity, unit price, total, and action status agree; and simulated actions are never described as real-world actions.
+If any material fact in executed evidence conflicts with or omits a fact required by the original request, choose REJECT, set execution_consistent=false, list each concrete mismatch in issues, and provide a precise retry_instruction for BotPsy. BotPsy will receive your feedback and choose how to correct its own plan and tool calls.
+If execution is correct but candidate wording alone needs correction, choose REVISE, set execution_consistent=true, and provide a corrected concise answer.
+Choose APPROVE only when both execution evidence and candidate answer faithfully match the original request.
+Return exactly one JSON object with fields: decision (APPROVE, REVISE, REJECT), execution_consistent (boolean), corrected_final_answer (string), issues (array of strings), reason (string), retry_instruction (string). Use an empty string when a field is not applicable. No markdown and no extra text.""".trimIndent())
             append("\n<|im_end|>\n<|im_start|>user\n")
             append(evidence.toString())
-            append("\n<|im_end|>\n<|im_start|>assistant\n<think>\n")
+            append("\n<|im_end|>\n<|im_start|>assistant\n<|channel|>final\n")
         }
         val started = System.currentTimeMillis()
         val raw = StringBuilder()
@@ -511,12 +524,12 @@ Return exactly one JSON object with: decision (APPROVE, REVISE, or REJECT), exec
         return try {
             NativeLlamaCpp.generate(
                 prompt = prompt,
-                maxTokens = 512,
+                maxTokens = 1024,
                 temperature = 0.1f,
                 topK = 20,
                 topP = 0.9f,
                 minP = 0.0f,
-                grammar = null,
+                grammar = reviewerJsonGrammar,
                 presencePenalty = 0.0f,
                 onStats = { stats = it }
             ).collect { raw.append(it) }
@@ -527,10 +540,15 @@ Return exactly one JSON object with: decision (APPROVE, REVISE, or REJECT), exec
             val parsed = JSONObject(text.substring(start, end + 1))
             val decision = parsed.optString("decision").uppercase()
             require(decision in setOf("APPROVE", "REVISE", "REJECT")) { "Reviewer returned an unknown decision." }
+            require(parsed.has("execution_consistent")) { "Reviewer omitted execution_consistent." }
+            require(parsed.optJSONArray("issues") != null) { "Reviewer omitted issues array." }
             if (decision != "REJECT") {
-                require(parsed.has("execution_consistent")) { "Reviewer omitted execution_consistent." }
                 require(parsed.optBoolean("execution_consistent")) { "Reviewer could not verify execution consistency." }
                 require(parsed.optString("corrected_final_answer").isNotBlank()) { "Reviewer omitted corrected_final_answer." }
+            } else {
+                require(!parsed.optBoolean("execution_consistent")) { "Reviewer rejected without marking execution inconsistent." }
+                require(parsed.optJSONArray("issues")!!.length() > 0) { "Reviewer rejected without concrete issues." }
+                require(parsed.optString("retry_instruction").isNotBlank()) { "Reviewer omitted retry_instruction." }
             }
             parsed.put("decision", decision)
                 .put("review_model", loadedPath?.let { File(it).name } ?: "Unknown GGUF")
@@ -538,6 +556,7 @@ Return exactly one JSON object with: decision (APPROVE, REVISE, or REJECT), exec
                 .put("review_generation_ms", stats?.generationMs ?: JSONObject.NULL)
                 .put("review_output_tokens", stats?.generatedTokens ?: JSONObject.NULL)
                 .put("review_wall_time_ms", System.currentTimeMillis() - started)
+                .put("retry_instruction", parsed.optString("retry_instruction"))
                 .put("raw_review_output", text)
             logs.info("بازبینی مستقل پایان یافت؛ decision=$decision | زمان=${System.currentTimeMillis() - started}ms")
             parsed
@@ -551,6 +570,7 @@ Return exactly one JSON object with: decision (APPROVE, REVISE, or REJECT), exec
                 .put("review_model", loadedPath?.let { File(it).name } ?: "Unknown GGUF")
                 .put("review_context", "fresh_single_turn_no_conversation_history")
                 .put("review_wall_time_ms", System.currentTimeMillis() - started)
+                .put("raw_review_output", raw.toString())
         }
     }
 
