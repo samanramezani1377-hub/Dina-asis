@@ -67,7 +67,7 @@ class SimulatedAccountingToolsTest {
         assertEquals(61_800_000L, invoice.data.getLong("total_toman"))
     }
 
-    @Test fun rejectsFinalConfirmationWhenAmountDoesNotMatch() {
+    @Test fun confirmationToolLeavesRequestAmountValidationToIndependentReviewer() {
         val tools = SimulatedAccountingTools()
         assertTrue(tools.execute(PlannedStep(
             "1", "find_customer", JSONObject().put("name", "آقای احمدی")
