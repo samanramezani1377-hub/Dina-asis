@@ -474,12 +474,12 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     }
 
     private val reviewerJsonGrammar = """
-        root ::= "{" ws "\\"decision\\"" ws ":" ws decision "," ws "\\"execution_consistent\\"" ws ":" ws boolean "," ws "\\"corrected_final_answer\\"" ws ":" ws string "," ws "\\"issues\\"" ws ":" ws string_array "," ws "\\"reason\\"" ws ":" ws string "," ws "\\"retry_instruction\\"" ws ":" ws string "}" ws
-        decision ::= "\\"APPROVE\\"" | "\\"REVISE\\"" | "\\"REJECT\\""
+        root ::= "{" ws "\"decision\"" ws ":" ws decision "," ws "\"execution_consistent\"" ws ":" ws boolean "," ws "\"corrected_final_answer\"" ws ":" ws string "," ws "\"issues\"" ws ":" ws string_array "," ws "\"reason\"" ws ":" ws string "," ws "\"retry_instruction\"" ws ":" ws string "}" ws
+        decision ::= "\"APPROVE\"" | "\"REVISE\"" | "\"REJECT\""
         boolean ::= "true" | "false"
         string_array ::= "[" ws (string (ws "," ws string)*)? ws "]"
-        string ::= "\\"" [^"]* "\\""
-        ws ::= [ \\t\\n]*
+        string ::= "\"" [^"]* "\""
+        ws ::= [ \t\n]*
     """.trimIndent()
 
     /**
