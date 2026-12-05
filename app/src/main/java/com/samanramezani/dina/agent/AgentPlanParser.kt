@@ -39,7 +39,11 @@ object AgentPlanParser {
             thinkEnd >= 0 -> modelOutput.substring(thinkEnd + "</think>".length)
             else -> modelOutput
         }.replace(Regex("<\\|(?:im_start|im_end|channel|final)[^>]*>"), "").trim()
-        val jsonCandidate = visible.startsWith("{") || modelOutput.trimStart().startsWith("{")
+        val jsonSource = if (thinkEnd >= 0) visible else modelOutput
+        val jsonStart = jsonSource.indexOf('{')
+        val jsonPrefix = if (jsonStart >= 0) jsonSource.substring(0, jsonStart)
+            .replace(Regex("<\\\\|(?:im_start|im_end|channel|final)[^>]*>"), "").trim() else "not-json"
+        val jsonCandidate = jsonStart >= 0 && jsonPrefix.isEmpty()
         if (modelOutput.isNotBlank() && !jsonCandidate) {
             require(visible.isNotBlank()) { "Model produced neither a tool call nor a final response." }
             val isQuestion = visible.contains('؟') || visible.contains('?') ||
@@ -52,7 +56,7 @@ object AgentPlanParser {
             }
         }
 
-        val root = JSONObject(extractJson(if (visible.startsWith("{")) visible else modelOutput))
+        val root = JSONObject(extractJson(jsonSource))
         val questions = root.optJSONArray("clarification_questions")?.let { array ->
             (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
         }.orEmpty()
