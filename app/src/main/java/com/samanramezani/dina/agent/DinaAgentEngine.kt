@@ -180,13 +180,13 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         var invoiceIndex = 0
 
         for (turn in 1..8) {
-            logs.info("BotPsy نوبت " + turn + "/8؛ ارسال prompt به llama.cpp")
+            logs.info("BotPsy نوبت " + turn + "/8؛ ارسال prompt به llama.cpp | سقف خروجی=2048 توکن")
             inputTokens += runCatching { NativeLlamaCpp.countTokens(conversation.toString()) }.getOrDefault(0).coerceAtLeast(0)
             val turnOutput = StringBuilder()
             var turnStats: NativeGenerationStats? = null
             try {
                 NativeLlamaCpp.generate(
-                    conversation.toString(), 256, 0.3f, 20, 0.95f, 0.0f,
+                    conversation.toString(), 2048, 0.3f, 20, 0.95f, 0.0f,
                     onStats = { turnStats = it }
                 ).collect { turnOutput.append(it) }
             } catch (t: Throwable) {
@@ -284,9 +284,9 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     .put("success", result.success)
                     .put("summary", result.summary)
                     .put("data", result.data)
-                conversation.append("<|im_start|>user\n<tool_response>\n")
+                conversation.append("<|im_start|>tool\n")
                     .append(toolPayload.toString())
-                    .append("\n</tool_response>\n<|im_end|>\n<|im_start|>assistant\n<|channel|>analysis\n")
+                    .append("\n<|im_end|>\n<|im_start|>assistant\n<|channel|>analysis\n")
             }
             if (failed) break
             if (invoiceRequest && invoiceIndex == requiredInvoiceTools.size) {
