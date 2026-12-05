@@ -167,8 +167,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     suspend fun executeRequest(request: String): String {
         check(loaded) { "ابتدا مدل GGUF را بارگذاری کن." }
         require(request.isNotBlank())
-        val botPsy = loadedPath?.let { File(it).name.contains("lfm3", ignoreCase = true) } == true
-        return if (botPsy) executeLfm3Request(request) else executeLegacyRequest(request)
+        val isLfm3 = loadedPath?.let { File(it).name.contains("lfm3", ignoreCase = true) } == true
+        return if (isLfm3) executeLfm3Request(request) else executeLegacyRequest(request)
     }
 
     /** LFM3 tool-use loop. Tool order is chosen by the model; tool contracts enforce prerequisites. */
@@ -606,8 +606,8 @@ Return exactly one JSON object with fields: decision (APPROVE, REVISE, REJECT), 
     }
 
     private fun buildPrompt(request: String): String {
-        val botPsy = loadedPath?.let { File(it).name.contains("lfm3", ignoreCase = true) } == true
-        return if (botPsy) buildLfm3Prompt(request) else buildLegacyJsonPrompt(request)
+        val isLfm3 = loadedPath?.let { File(it).name.contains("lfm3", ignoreCase = true) } == true
+        return if (isLfm3) buildLfm3Prompt(request) else buildLegacyJsonPrompt(request)
     }
 
     /** Build the official LFM3 system/tools/user prefix with thinking enabled by the assistant prefix. */
@@ -635,7 +635,7 @@ When the user's goal is complete, provide a concise final answer without another
     }
 
     private fun buildLegacyJsonPrompt(request: String) = buildString {
-        append("<|startoftext|><|im_start|>system\n")
+        append("<|im_start|>system\n")
         append("""تو موتور برنامه‌ریز یک دستیار حسابداری آزمایشی هستی، نه چت‌بات.
 فقط یک شیء JSON معتبر برگردان؛ هیچ متن یا Markdown بیرون JSON ننویس.
 ابزارهای مجاز: find_customer, find_product, calculate_total, create_invoice, confirm_invoice, send_invoice.
