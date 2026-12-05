@@ -140,8 +140,8 @@ class SimulatedAccountingToolsTest {
         val confirmed = tools.execute(PlannedStep("5","confirm_invoice",JSONObject()), JSONObject().put("review_stage","PRE_CONFIRMATION").put("decision","APPROVE")
             .put("execution_consistent",true).put("confirmation_allowed",true)
             .put("approved_invoice_id",tools.currentInvoiceSnapshot()!!.getString("invoice_id"))
-            .put("approved_customer_name","آقای احمدی").put("approved_product_name","سرویس خواب اوونتوس")
-            .put("approved_quantity","1").put("approved_total_toman","61800000"))
+            .put("approved_customer_name","آقای احمدی").put("approved_product_name","مبل")
+            .put("approved_quantity","2").put("approved_total_toman","78000000"))
         assertTrue(confirmed.summary, confirmed.success)
         assertEquals("CONFIRMED_SIMULATED", tools.currentInvoiceStatus())
     }
