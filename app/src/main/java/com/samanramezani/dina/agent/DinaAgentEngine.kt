@@ -298,7 +298,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 }
                 if (!goalSatisfied) {
                     logs.warn("BotPsy پاسخ نهایی داد اما وضعیت ابزارها هنوز هدف کاربر را برآورده نمی‌کند؛ فرصت ادامه داده می‌شود.")
-                    history += "<|im_start|>assistant\\n<think>\\n" + raw + "<|im_end|>\\n"
+                    history += "<|im_start|>assistant\n<think>\n" + raw + "<|im_end|>\n"
                     val expected = when {
                         explicitlyRequestsSend -> "SENT_SIMULATED"
                         explicitlyRequestsConfirmation -> "CONFIRMED_SIMULATED"
