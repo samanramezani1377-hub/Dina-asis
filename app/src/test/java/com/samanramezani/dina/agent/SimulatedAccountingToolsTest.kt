@@ -102,4 +102,57 @@ class SimulatedAccountingToolsTest {
         ))
         assertFalse(result.success)
     }
+    @Test fun supportsCustomerFirstAndOptionalCalculateTotalArguments() {
+        val tools = SimulatedAccountingTools()
+        assertTrue(tools.execute(PlannedStep(
+            "1", "find_customer", JSONObject().put("name", "آقای احمدی")
+        )).success)
+        assertTrue(tools.execute(PlannedStep(
+            "2", "find_product",
+            JSONObject().put("name", "مبل").put("quantity", 2).put("unit_price_toman", 39_000_000L)
+        )).success)
+
+        val total = tools.execute(PlannedStep("3", "calculate_total", JSONObject()))
+        assertTrue(total.summary, total.success)
+        assertEquals(78_000_000L, total.data.getLong("total_toman"))
+
+        val draft = tools.execute(PlannedStep("4", "create_invoice", JSONObject()))
+        assertTrue(draft.success)
+        val wrong = tools.execute(PlannedStep(
+            "5", "confirm_invoice",
+            JSONObject().put("expected_customer_name", "آقای احمدی")
+                .put("expected_product_name", "مبل").put("expected_total_toman", 1L)
+        ))
+        assertFalse(wrong.success)
+        assertEquals("DRAFT_SIMULATED", tools.currentInvoiceStatus())
+
+        val corrected = tools.execute(PlannedStep(
+            "6", "confirm_invoice",
+            JSONObject().put("expected_customer_name", "آقای احمدی")
+                .put("expected_product_name", "مبل").put("expected_total_toman", 78_000_000L)
+        ))
+        assertTrue(corrected.summary, corrected.success)
+        assertEquals("CONFIRMED_SIMULATED", tools.currentInvoiceStatus())
+    }
+
+    @Test fun changingCustomerInvalidatesAnExistingDraft() {
+        val tools = SimulatedAccountingTools()
+        tools.execute(PlannedStep("1", "find_customer", JSONObject().put("name", "مشتری اول")))
+        tools.execute(PlannedStep(
+            "2", "find_product",
+            JSONObject().put("name", "محصول").put("quantity", 1).put("unit_price_toman", 1000L)
+        ))
+        assertTrue(tools.execute(PlannedStep("3", "create_invoice", JSONObject())).success)
+        assertEquals("DRAFT_SIMULATED", tools.currentInvoiceStatus())
+
+        tools.execute(PlannedStep("4", "find_customer", JSONObject().put("name", "مشتری دوم")))
+        assertNull(tools.currentInvoiceStatus())
+        val staleConfirmation = tools.execute(PlannedStep(
+            "5", "confirm_invoice",
+            JSONObject().put("expected_customer_name", "مشتری دوم")
+                .put("expected_product_name", "محصول").put("expected_total_toman", 1000L)
+        ))
+        assertFalse(staleConfirmation.success)
+    }
+
 }
