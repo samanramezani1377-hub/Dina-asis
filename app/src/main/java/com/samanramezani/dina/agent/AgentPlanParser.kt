@@ -42,7 +42,9 @@ object AgentPlanParser {
         val jsonCandidate = visible.startsWith("{") || modelOutput.trimStart().startsWith("{")
         if (modelOutput.isNotBlank() && !jsonCandidate) {
             require(visible.isNotBlank()) { "Model produced neither a tool call nor a final response." }
-            val isQuestion = visible.contains('؟') || visible.contains('?')
+            val isQuestion = visible.contains('؟') || visible.contains('?') ||
+                visible.startsWith("لطفاً") || visible.contains("مشخص کنید") || visible.contains("بفرمایید") ||
+                visible.contains("کدام") || visible.contains("چه مقدار")
             return if (isQuestion) {
                 AgentPlan("Clarification requested by BotPsy", true, listOf(visible), emptyList(), modelOutput)
             } else {
