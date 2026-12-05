@@ -196,7 +196,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         var finalAnswer: String? = null
         var candidateFinalAnswer: String? = null
         var finalReview: JSONObject? = null
-        var reviewAttempts = 0
+        var finalReviewAttempts = 0
+        var preConfirmationReviewAttempts = 0
         var failed = false
         var completed = false
         var parseFailures = 0
@@ -339,12 +340,15 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     )
                     continue
                 }
-                reviewAttempts++
-                var review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed)
-                while (review.optString("decision") == "REVIEW_ERROR" && reviewAttempts < 3) {
-                    logs.warn("بازبینی مستقل به‌دلیل خطای اجرا یا قالب پاسخ کامل نشد؛ خود بازبین دوباره اجرا می‌شود.")
-                    reviewAttempts++
-                    review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed)
+                finalReviewAttempts++
+                var review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed, tools,
+                    userRequestedConfirmation = explicitlyRequestsConfirmation, userRequestedSend = explicitlyRequestsSend,
+                    invoiceCreationRequested = invoiceRequested)
+                while (review.optString("decision") == "REVIEW_ERROR" && finalReviewAttempts < 3) {
+                    finalReviewAttempts++
+                    review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed, tools,
+                        userRequestedConfirmation = explicitlyRequestsConfirmation, userRequestedSend = explicitlyRequestsSend,
+                        invoiceCreationRequested = invoiceRequested)
                 }
                 finalReview = review
                 if (review.optString("decision") == "REVIEW_ERROR") {
@@ -357,10 +361,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 if (decision in setOf("APPROVE", "REVISE") && consistent) {
                     finalAnswer = review.optString("corrected_final_answer").ifBlank { candidateFinalAnswer.orEmpty() }
                     completed = true
-                    logs.info("بازبین نتیجه را تأیید کرد؛ decision=$decision | attempts=$reviewAttempts")
+                    logs.info("بازبین نتیجه را تأیید کرد؛ decision=$decision | attempts=$finalReviewAttempts")
                     break
                 }
-                if (reviewAttempts < 3) {
+                if (finalReviewAttempts < 3) {
                     logs.warn("بازبین مغایرت یا خطای بازبینی گزارش کرد؛ بازخورد برای اصلاح به LFM3 برمی‌گردد.")
                     history += assistantHistory(raw)
                     val feedback = JSONObject()
@@ -368,8 +372,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                         .put("execution_consistent", consistent)
                         .put("issues", review.optJSONArray("issues") ?: JSONArray())
                         .put("reason", review.optString("reason"))
-                        .put("retry_instruction", review.optString("retry_instruction").ifBlank { "Re-check the original request against every executed tool result. Correct any wrong or missing facts using any valid tool route, then return a new final answer for independent review." })
-                        .put("review_attempt", reviewAttempts)
+                        .put("detailed_analysis", review.optString("detailed_analysis"))
+                        .put("evidence_checked", review.optJSONArray("evidence_checked") ?: JSONArray())
+                        .put("retry_instruction", review.optString("retry_instruction"))
+                        .put("review_attempt", finalReviewAttempts)
                     history += "<|im_start|>user\n<review_feedback>\n$feedback\n</review_feedback><|im_end|>\n"
                     continue
                 }
@@ -392,24 +398,40 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             for (parsedStep in plan.steps) {
                 val step = parsedStep.copy(id = (planned.size + 1).toString())
                 planned += step
+                var confirmationApproval: JSONObject? = null
                 if (step.tool == "confirm_invoice") {
-                    reviewAttempts++
-                    val gate = reviewFinalResult(
-                        request, "", "PENDING_CONFIRMATION", planned, executed, "PRE_CONFIRMATION"
-                    )
+                    preConfirmationReviewAttempts++
+                    var gate = if (!explicitlyRequestsConfirmation) JSONObject()
+                        .put("decision", "REJECT").put("execution_consistent", false).put("confirmation_allowed", false)
+                        .put("corrected_final_answer", "")
+                        .put("issues", JSONArray().put("کاربر صریحاً درخواست تأیید فاکتور نداده است."))
+                        .put("reason", "ساخت فاکتور به معنی اجازه تأیید نیست.")
+                        .put("detailed_analysis", "درخواست فقط ساخت فاکتور را مجاز می‌کند. تأیید و ارسال عملیات جداگانه‌اند و نباید از درخواست ساخت استنباط شوند.")
+                        .put("evidence_checked", JSONArray().put("درخواست اصلی").put("سیاست مجوز عملیات"))
+                        .put("retry_instruction", "فراخوانی confirm_invoice را حذف کن؛ پیش‌نویس DRAFT_SIMULATED را حفظ و همان را در پاسخ نهایی گزارش کن.")
+                        .put("approved_invoice_id", "").put("approved_customer_name", "").put("approved_product_name", "")
+                        .put("approved_quantity", "").put("approved_total_toman", "").put("review_stage", "PRE_CONFIRMATION")
+                    else reviewFinalResult(request, "", "PENDING_CONFIRMATION", planned, executed, tools, "PRE_CONFIRMATION",
+                        userRequestedConfirmation = true, userRequestedSend = explicitlyRequestsSend,
+                        invoiceCreationRequested = invoiceRequested)
+                    while (gate.optString("decision") == "REVIEW_ERROR" && preConfirmationReviewAttempts < 3) {
+                        preConfirmationReviewAttempts++
+                        gate = reviewFinalResult(request, "", "PENDING_CONFIRMATION", planned, executed, tools, "PRE_CONFIRMATION",
+                            userRequestedConfirmation = true, userRequestedSend = explicitlyRequestsSend,
+                            invoiceCreationRequested = invoiceRequested)
+                    }
                     finalReview = gate
-                    val gateApproved = gate.optString("decision") == "APPROVE" &&
-                        gate.optBoolean("execution_consistent", false)
+                    val gateApproved = explicitlyRequestsConfirmation && gate.optString("decision") == "APPROVE" &&
+                        gate.optBoolean("execution_consistent", false) && gate.optBoolean("confirmation_allowed", false)
                     if (!gateApproved) {
-                        logs.warn("بازبین مستقل پیش از تأیید فاکتور مغایرت یافت؛ اجرای confirm_invoice متوقف و بازخورد به LFM3 برگردانده شد.")
-                        history += toolResponse(
-                            ToolResult(false, "Independent reviewer blocked confirmation. Correct the request/evidence mismatch using any valid route, then try again.", gate),
-                            "review_feedback"
-                        )
+                        history += toolResponse(ToolResult(false,
+                            "Reviewer blocked confirmation. Read reason, detailed_analysis, issues, evidence_checked and retry_instruction. Fix the issue; do not repeat unchanged.",
+                            gate), "review_feedback")
                         shouldReplan = true
-                        if (reviewAttempts >= 3) failed = true
+                        if (preConfirmationReviewAttempts >= 3 || gate.optString("decision") == "REVIEW_ERROR") failed = true
                         break
                     }
+                    confirmationApproval = gate
                 }
                 // A failed call is remembered only for the current tool-state version.
                 // Once another tool succeeds, the model may legitimately retry it.
@@ -424,7 +446,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                         ToolResult(false, "Sending is not permitted because the user did not explicitly request sending.")
                     else -> {
                         logs.info("اجرای ابزار LFM3: ${step.tool} | arguments=${step.arguments}")
-                        tools.execute(step).also { result ->
+                        tools.execute(step, confirmationApproval).also { result ->
                             attempted[signature] = result
                             if (result.success) toolStateVersion++
                         }
@@ -476,10 +498,12 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("context_limit", contextLimit)
             .put("context_input_budget", inputBudget)
             .put("context_compactions", contextCompactions)
-            .put("review_attempts", reviewAttempts)
+            .put("final_review_attempts", finalReviewAttempts)
+            .put("pre_confirmation_review_attempts", preConfirmationReviewAttempts)
             .put("chat_template", "lfm3_chatml_xml_thinking")
-            .put("grammar_constrained_decoding", false)
-            .put("sampling", JSONObject().put("temperature", 0.2).put("top_k", 40).put("top_p", 0.95).put("min_p", 0.0).put("presence_penalty", 0.0))
+            .put("tool_generation_grammar_constrained_decoding", false)
+            .put("review_generation_grammar_constrained_decoding", true)
+            .put("sampling", JSONObject().put("temperature", 0.1).put("top_k", 50).put("top_p", 0.95).put("min_p", 0.0).put("presence_penalty", 0.0))
             .put("wall_time_ms", System.currentTimeMillis() - started)
         val finalPlan = AgentPlan(
             if (clarification != null) "LFM3 درخواست اطلاعات تکمیلی دارد." else "LFM3 multi-turn tool execution",
@@ -508,100 +532,117 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
      * final execution evidence; no LFM3 conversation/history is passed to this prompt.
      * The currently loaded GGUF is reused because this runtime exposes one native model slot.
      */
+    private fun reviewerJsonGrammar() = """
+        root ::= "{" ws "\"decision\"" ws ":" ws decision "," ws "\"execution_consistent\"" ws ":" ws boolean "," ws "\"confirmation_allowed\"" ws ":" ws boolean "," ws "\"corrected_final_answer\"" ws ":" ws string "," ws "\"issues\"" ws ":" ws string_array "," ws "\"reason\"" ws ":" ws string "," ws "\"detailed_analysis\"" ws ":" ws string "," ws "\"evidence_checked\"" ws ":" ws string_array "," ws "\"retry_instruction\"" ws ":" ws string "," ws "\"approved_invoice_id\"" ws ":" ws string "," ws "\"approved_customer_name\"" ws ":" ws string "," ws "\"approved_product_name\"" ws ":" ws string "," ws "\"approved_quantity\"" ws ":" ws string "," ws "\"approved_total_toman\"" ws ":" ws string "}" ws
+        decision ::= "\"APPROVE\"" | "\"REVISE\"" | "\"REJECT\""
+        boolean ::= "true" | "false"
+        string_array ::= "[" ws (string (ws "," ws string)*)? ws "]"
+        string ::= "\"" string_char* "\""
+        string_char ::= [^\x00-\x1F"\\] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F])
+        ws ::= [ \t\n\r]*
+    """.trimIndent()
+
     private suspend fun reviewFinalResult(
-        request: String,
-        candidateAnswer: String,
-        executionStatus: String,
-        planned: List<PlannedStep>,
-        executed: List<JSONObject>,
-        reviewStage: String = "FINAL_RESULT"
+        request: String, candidateAnswer: String, executionStatus: String,
+        planned: List<PlannedStep>, executed: List<JSONObject>, tools: SimulatedAccountingTools,
+        reviewStage: String = "FINAL_RESULT",
+        userRequestedConfirmation: Boolean = false, userRequestedSend: Boolean = false,
+        invoiceCreationRequested: Boolean = false
     ): JSONObject {
         val evidence = JSONObject()
-            .put("original_user_request", request)
-            .put("candidate_final_answer", candidateAnswer)
-            .put("execution_status", executionStatus)
-            .put("review_stage", reviewStage)
-            .put("planned_steps", JSONArray(planned.map {
-                JSONObject().put("id", it.id).put("tool", it.tool).put("arguments", it.arguments)
-            }))
+            .put("original_user_request", request).put("candidate_final_answer", candidateAnswer)
+            .put("execution_status", executionStatus).put("review_stage", reviewStage)
+            .put("user_requested_confirmation", userRequestedConfirmation)
+            .put("user_requested_send", userRequestedSend).put("invoice_creation_requested", invoiceCreationRequested)
+            .put("required_invoice_status", when {
+                userRequestedSend -> "SENT_SIMULATED"
+                userRequestedConfirmation -> "CONFIRMED_SIMULATED"
+                invoiceCreationRequested -> "DRAFT_SIMULATED"
+                else -> "NO_INVOICE_STATUS_REQUIREMENT"
+            })
+            .put("current_invoice", tools.currentInvoiceSnapshot() ?: JSONObject.NULL)
+            .put("planned_steps", JSONArray(planned.map { JSONObject().put("id",it.id).put("tool",it.tool).put("arguments",it.arguments) }))
             .put("executed_steps", JSONArray(executed))
-            .put("simulation_only", true)
-            .put("real_accounting_system_touched", false)
+            .put("simulation_only", true).put("real_accounting_system_touched", false)
         val prompt = buildString {
             append("<|startoftext|><|im_start|>system\n")
-            append("""You are an independent final-result reviewer. This is a new, stateless review: you have no conversation history or memory. Use only the evidence in the next message.
-Audit the candidate against the ORIGINAL USER REQUEST and actual executed tool results, not merely against the model's plan. You do not execute tools and must not invent facts.
-The evidence includes review_stage. For PRE_CONFIRMATION, audit the pending confirm_invoice arguments against the original request and all preceding executed tool results. Only approve confirmation if the user explicitly requested confirmation and every material fact is supported. Decide whether confirmation is safe BEFORE the confirmation tool runs; do not require a final answer, and leave corrected_final_answer empty when approved. Reject any missing or mismatched amount, product/model, customer, or quantity and give LFM3 a precise retry_instruction. For FINAL_RESULT, also audit the candidate final answer.
-Interpret the original request semantically and preserve all material information, including entities, quantities, numeric magnitudes, units, and requested actions. Compare the meaning and scale of every stated value with the actual tool arguments, tool results, derived values, and candidate answer. Do not infer missing values or normalize away meaningful distinctions.
-Check that complete product names and model/variant suffixes are preserved; customer, quantity, unit price, total, and action status agree; and simulated actions are never described as real-world actions.
-If any material fact in executed evidence conflicts with or omits a fact required by the original request, choose REJECT, set execution_consistent=false, list each concrete mismatch in issues, and provide a precise retry_instruction for LFM3. LFM3 will receive your feedback and choose how to correct its own plan and tool calls.
-If execution is correct but candidate wording alone needs correction, choose REVISE, set execution_consistent=true, and provide a corrected concise answer.
-Choose APPROVE only when both execution evidence and candidate answer faithfully match the original request.
-Return exactly one JSON object with fields: decision (APPROVE, REVISE, REJECT), execution_consistent (boolean), corrected_final_answer (string), issues (array of strings), reason (string), retry_instruction (string). Use an empty string when a field is not applicable. No markdown and no extra text.""".trimIndent())
-            append("\n<|im_end|>\n<|im_start|>user\n")
-            append(evidence.toString())
-            append("\n<|im_end|>\n<|im_start|>assistant\n<think></think>\n")
+            append("""You are a rigorous accounting execution reviewer. This is a fresh stateless review. Use ONLY the evidence JSON. You cannot call tools or invent facts.
+This must be a detailed, useful review report, NOT a bare verdict. Write every human-readable field in clear Persian. Be explicit, explain comparisons and name exact values and tool records.
+The booleans user_requested_confirmation, user_requested_send and invoice_creation_requested are authoritative application facts; never reinterpret them. A create-only request is complete at DRAFT_SIMULATED. Never demand confirmation, sending or payment unless its corresponding boolean is true. Do not infer confirmation from "create/make/prepare/issue".
+Never reject an amount merely because it looks high or unusual. Only flag it if it conflicts with the original request, actual tool evidence, arithmetic, currency scale or an explicit trusted reference. Never invent market prices.
+Compare customer, full product/model, quantity, unit price, total, currency, invoice id and status. Recalculate quantity × unit price. Planned calls are not proof; inspect executed_steps and current_invoice.
+PRE_CONFIRMATION: approve only when user_requested_confirmation=true, current_invoice exists in DRAFT_SIMULATED, and all values match evidence. Otherwise reject and confirmation_allowed=false. If approved, set confirmation_allowed=true and copy exact invoice id/customer/product/quantity/total into approved_* fields. The app checks them again before execution. corrected_final_answer must be empty.
+FINAL_RESULT: verify required_invoice_status. DRAFT_SIMULATED is sufficient for create-only requests. Check candidate answer describes simulated actions only, never real-world completion.
+APPROVE means execution and answer are correct; execution_consistent=true.
+REVISE means execution is correct but only final wording needs correction; execution_consistent=true and corrected_final_answer is a complete corrected Persian answer.
+REJECT means concrete evidence mismatch, missing requested action, unsupported claim or unauthorized action; execution_consistent=false and issues lists every concrete issue.
+For REJECT, detailed_analysis must explain what user asked, what actual evidence shows, exact mismatch and why it matters. retry_instruction must give ordered actionable steps: preserve correct prior results, identify which tool/argument to change or omit, and state required status. Do not request unasked actions.
+For APPROVE, still provide detailed_analysis and evidence_checked. For REVISE, preserve correct execution.
+Return exactly one JSON object, no Markdown. Every field is required, in this order:
+decision (APPROVE|REVISE|REJECT), execution_consistent (boolean), confirmation_allowed (boolean), corrected_final_answer (string), issues (array of strings), reason (concise Persian), detailed_analysis (thorough Persian), evidence_checked (array), retry_instruction (actionable Persian), approved_invoice_id (string), approved_customer_name (string), approved_product_name (string), approved_quantity (string), approved_total_toman (string).
+For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.""".trimIndent())
+            append("\n<|im_end|>\n<|im_start|>user\n").append(evidence.toString())
+            append("\n<|im_end|>\n<|im_start|>assistant\n")
         }
         val started = System.currentTimeMillis()
         val raw = StringBuilder()
         var stats: NativeGenerationStats? = null
         return try {
-            NativeLlamaCpp.generate(
-                prompt = prompt,
-                maxTokens = 1024,
-                temperature = 0.1f,
-                topK = 20,
-                topP = 0.9f,
-                minP = 0.0f,
-                grammar = null,
-                presencePenalty = 0.0f,
-                onStats = { stats = it }
-            ).collect { raw.append(it) }
+            NativeLlamaCpp.generate(prompt, 2048, 0.1f, 20, 0.9f, 0.0f,
+                grammar = reviewerJsonGrammar(), presencePenalty = 0.0f,
+                onStats = { stats = it }).collect { raw.append(it) }
             val text = raw.toString()
-            val start = text.indexOf('{')
-            val end = text.lastIndexOf('}')
-            require(start >= 0 && end > start) { "Reviewer returned no JSON object." }
-            val parsed = JSONObject(text.substring(start, end + 1))
+            val parsed = JSONObject(text.trim().substringBefore("<|im_end|>").trim())
             val decision = parsed.optString("decision").uppercase()
-            require(decision in setOf("APPROVE", "REVISE", "REJECT")) { "Reviewer returned an unknown decision." }
-            require(parsed.has("execution_consistent")) { "Reviewer omitted execution_consistent." }
-            require(parsed.optJSONArray("issues") != null) { "Reviewer omitted issues array." }
-            if (decision != "REJECT") {
-                require(parsed.optBoolean("execution_consistent")) { "Reviewer could not verify execution consistency." }
-                if (reviewStage == "FINAL_RESULT") {
-                    require(parsed.optString("corrected_final_answer").isNotBlank()) { "Reviewer omitted corrected_final_answer." }
+            require(decision in setOf("APPROVE","REVISE","REJECT"))
+            require(parsed.has("execution_consistent") && parsed.has("confirmation_allowed"))
+            require(parsed.optJSONArray("issues") != null && parsed.optJSONArray("evidence_checked") != null)
+            require(parsed.optString("reason").isNotBlank() && parsed.optString("detailed_analysis").isNotBlank())
+            require(parsed.optString("retry_instruction").isNotBlank() || decision == "APPROVE")
+            if (decision == "APPROVE") {
+                require(parsed.optBoolean("execution_consistent"))
+                if (reviewStage == "PRE_CONFIRMATION") {
+                    require(userRequestedConfirmation && parsed.optBoolean("confirmation_allowed"))
+                    require(listOf("approved_invoice_id","approved_customer_name","approved_product_name","approved_quantity","approved_total_toman")
+                        .all { parsed.optString(it).isNotBlank() })
                 }
+            } else if (decision == "REVISE") {
+                require(reviewStage == "FINAL_RESULT" && parsed.optBoolean("execution_consistent"))
+                require(parsed.optString("corrected_final_answer").isNotBlank() && !parsed.optBoolean("confirmation_allowed"))
             } else {
-                require(!parsed.optBoolean("execution_consistent")) { "Reviewer rejected without marking execution inconsistent." }
-                require(parsed.optJSONArray("issues")!!.length() > 0) { "Reviewer rejected without concrete issues." }
-                require(parsed.optString("retry_instruction").isNotBlank()) { "Reviewer omitted retry_instruction." }
+                require(!parsed.optBoolean("execution_consistent") && parsed.optJSONArray("issues")!!.length() > 0)
+                require(!parsed.optBoolean("confirmation_allowed"))
             }
-            parsed.put("decision", decision)
-                .put("review_stage", reviewStage)
-                .put("review_model", loadedPath?.let { File(it).name } ?: "Unknown GGUF")
-                .put("review_context", "fresh_single_turn_no_conversation_history")
-                .put("review_generation_ms", stats?.generationMs ?: JSONObject.NULL)
-                .put("review_output_tokens", stats?.generatedTokens ?: JSONObject.NULL)
-                .put("review_wall_time_ms", System.currentTimeMillis() - started)
-                .put("retry_instruction", parsed.optString("retry_instruction"))
-                .put("raw_review_output", text)
-            logs.info("بازبینی مستقل پایان یافت؛ decision=$decision | زمان=${System.currentTimeMillis() - started}ms")
+            if (reviewStage == "FINAL_RESULT") {
+                require(!parsed.optBoolean("confirmation_allowed"))
+                require(listOf("approved_invoice_id","approved_customer_name","approved_product_name","approved_quantity","approved_total_toman")
+                    .all { parsed.optString(it).isEmpty() })
+                if (decision == "APPROVE") require(parsed.optString("corrected_final_answer").isNotBlank())
+            }
+            parsed.put("decision",decision).put("review_stage",reviewStage)
+                .put("review_model",loadedPath?.let { File(it).name } ?: "Unknown GGUF")
+                .put("review_context","fresh_single_turn_no_conversation_history")
+                .put("review_generation_ms",stats?.generationMs ?: JSONObject.NULL)
+                .put("review_output_tokens",stats?.generatedTokens ?: JSONObject.NULL)
+                .put("review_wall_time_ms",System.currentTimeMillis()-started).put("raw_review_output",text)
+            logs.info("بازبینی مستقل پایان یافت؛ decision=$decision | stage=$reviewStage | زمان=" + (System.currentTimeMillis()-started) + "ms")
             parsed
         } catch (t: Throwable) {
-            logs.error("بازبینی مستقل نتیجه ناموفق بود؛ نتیجه بدون تأیید نهایی نمی‌ماند.", t)
-            JSONObject()
-                .put("decision", "REVIEW_ERROR")
-                .put("review_stage", reviewStage)
-                .put("execution_consistent", false)
-                .put("issues", JSONArray().put(t.message ?: "Reviewer inference or parsing failed"))
-                .put("reason", "Independent final review could not be completed.")
-                .put("retry_instruction", "Re-evaluate the original request and execution evidence; do not claim success until the independent review can be completed.")
-                .put("review_model", loadedPath?.let { File(it).name } ?: "Unknown GGUF")
-                .put("review_context", "fresh_single_turn_no_conversation_history")
-                .put("review_generation_ms", stats?.generationMs ?: JSONObject.NULL)
-                .put("review_output_tokens", stats?.generatedTokens ?: JSONObject.NULL)
-                .put("review_wall_time_ms", System.currentTimeMillis() - started)
-                .put("raw_review_output", raw.toString())
+            logs.error("بازبینی مستقل نتیجه ناموفق بود؛ نتیجه بدون تأیید نهایی نمی‌ماند.",t)
+            JSONObject().put("decision","REVIEW_ERROR").put("review_stage",reviewStage)
+                .put("execution_consistent",false).put("confirmation_allowed",false).put("corrected_final_answer","")
+                .put("issues",JSONArray().put(t.message ?: "Reviewer inference or parsing failed"))
+                .put("reason","بازبینی مستقل به دلیل خطای فنی کامل نشد.")
+                .put("detailed_analysis","خروجی ساختاریافته بازبین تولید یا اعتبارسنجی نشد. این خطا مغایرت قطعی عملیات را ثابت نمی‌کند، اما تا تکمیل بازبینی اعلام موفقیت یا تأیید عملیات مجاز نیست.")
+                .put("evidence_checked",JSONArray().put("ورودی بازبین").put("خروجی خام بازبین"))
+                .put("retry_instruction","بازبینی را دوباره اجرا کن؛ اگر خطا تکرار شد عملیات حساس را اجرا نکن و خطای فنی را گزارش بده.")
+                .put("approved_invoice_id","").put("approved_customer_name","").put("approved_product_name","")
+                .put("approved_quantity","").put("approved_total_toman","")
+                .put("review_model",loadedPath?.let { File(it).name } ?: "Unknown GGUF")
+                .put("review_context","fresh_single_turn_no_conversation_history")
+                .put("review_generation_ms",stats?.generationMs ?: JSONObject.NULL)
+                .put("review_output_tokens",stats?.generatedTokens ?: JSONObject.NULL)
+                .put("review_wall_time_ms",System.currentTimeMillis()-started).put("raw_review_output",raw.toString())
         }
     }
 
