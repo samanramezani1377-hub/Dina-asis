@@ -458,7 +458,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     .put("tool", step.tool)
                     .put("success", result.success)
                     .put("summary", result.summary)
-                    .put("data", result.data)
+                    // Snapshot tool evidence at execution time; invoice objects mutate on later state transitions.
+                    .put("data", JSONObject(result.data.toString()))
                 history += toolResponse(result, step.tool)
 
                 if (result.success) {
