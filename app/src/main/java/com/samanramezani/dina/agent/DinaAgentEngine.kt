@@ -181,6 +181,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         var completed = false
         var parseFailures = 0
         var toolFailures = 0
+        var contextCompactions = 0
         val contextLimit = runCatching { NativeLlamaCpp.contextLength() }.getOrDefault(8192).coerceAtLeast(4096)
         val inputBudget = (contextLimit - 2200).coerceAtLeast(2048)
 
@@ -201,6 +202,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             var prompt = currentConversation()
             var tokens = runCatching { NativeLlamaCpp.countTokens(prompt) }.getOrDefault(0)
             if (tokens > inputBudget && history.isNotEmpty()) {
+                contextCompactions++
                 logs.warn("BotPsy context نزدیک سقف است؛ خلاصه ابزارها حفظ و تاریخچه قدیمی فشرده می‌شود.")
                 val recent = history.takeLast(4)
                 val summary = JSONObject()
@@ -395,6 +397,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("parse_failures", parseFailures)
             .put("context_limit", contextLimit)
             .put("context_input_budget", inputBudget)
+            .put("context_compactions", contextCompactions)
+            .put("chat_template", "qwen3.5_botpsy_thinking")
+            .put("grammar_constrained_decoding", true)
+            .put("sampling", JSONObject().put("temperature", 0.3).put("top_k", 20).put("top_p", 0.95).put("min_p", 0.0).put("presence_penalty", 1.5))
             .put("wall_time_ms", System.currentTimeMillis() - started)
         val finalPlan = AgentPlan(
             if (clarification != null) "BotPsy درخواست اطلاعات تکمیلی دارد." else "BotPsy multi-turn tool execution",
