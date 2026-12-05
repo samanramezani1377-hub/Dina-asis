@@ -30,7 +30,17 @@ object AgentPlanParser {
         }
 
         if (modelOutput.isNotBlank() && !modelOutput.contains('{')) {
-            return AgentPlan("Clarification requested by BotPsy", true, listOf(modelOutput.trim()), emptyList(), modelOutput)
+            // Never expose the model's private <think> block as a user-facing question.
+            // If generation ended before </think>, treat it as an incomplete response.
+            val thinkStart = modelOutput.indexOf("<think>", ignoreCase = true)
+            val thinkEnd = modelOutput.indexOf("</think>", ignoreCase = true)
+            val visible = when {
+                thinkStart >= 0 && thinkEnd < 0 -> ""
+                thinkEnd >= 0 -> modelOutput.substring(thinkEnd + "</think>".length)
+                else -> modelOutput
+            }.replace(Regex("<\\|(?:im_start|im_end|channel|final)[^>]*>"), "").trim()
+            val question = visible.ifBlank { "مدل نتوانست فراخوانی ابزار معتبری تولید کند؛ پاسخ ناقص بود." }
+            return AgentPlan("Clarification requested by BotPsy", true, listOf(question), emptyList(), modelOutput)
         }
         val jsonText = extractJson(modelOutput)
         val root = JSONObject(jsonText)
