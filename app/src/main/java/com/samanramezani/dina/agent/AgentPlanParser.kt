@@ -41,7 +41,7 @@ object AgentPlanParser {
         }.replace(Regex("<\\|(?:im_start|im_end|channel|final)[^>]*>"), "").trim()
         val jsonSource = if (thinkEnd >= 0) visible else modelOutput
         val jsonStart = jsonSource.indexOf('{')
-        val jsonPrefix = if (jsonStart >= 0) jsonSource.substring(0, jsonStart)
+        val jsonPrefix = if (jsonStart >= 0) jsonSource.substring(0, jsonStart).replace("<|channel|>final", "").trim() else "not-json"
             .replace(Regex("<\\\\|(?:im_start|im_end|channel|final)[^>]*>"), "").trim() else "not-json"
         val jsonCandidate = jsonStart >= 0 && jsonPrefix.isEmpty()
         if (modelOutput.isNotBlank() && !jsonCandidate) {
