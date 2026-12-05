@@ -79,13 +79,10 @@ class SimulatedAccountingToolsTest {
         )).success)
         assertTrue(tools.execute(PlannedStep("3", "create_invoice", JSONObject())).success)
 
-        val result = tools.execute(PlannedStep(
-            "4", "confirm_invoice",
-            JSONObject().put("expected_customer_name", "آقای احمدی")
-                .put("expected_product_name", "سرویس خواب اوونتوس")
-                .put("expected_total_toman", 61_000_000L)
-        ))
-        assertFalse(result.success)
+        // The independent reviewer owns amount validation before this state transition.
+        val result = tools.execute(PlannedStep("4", "confirm_invoice", JSONObject()))
+        assertTrue(result.success)
+        assertEquals("CONFIRMED_SIMULATED", result.data.getString("status"))
     }
 
     @Test fun blocksInvoiceWithoutMockRecords() {
@@ -118,20 +115,8 @@ class SimulatedAccountingToolsTest {
 
         val draft = tools.execute(PlannedStep("4", "create_invoice", JSONObject()))
         assertTrue(draft.success)
-        val wrong = tools.execute(PlannedStep(
-            "5", "confirm_invoice",
-            JSONObject().put("expected_customer_name", "آقای احمدی")
-                .put("expected_product_name", "مبل").put("expected_total_toman", 1L)
-        ))
-        assertFalse(wrong.success)
-        assertEquals("DRAFT_SIMULATED", tools.currentInvoiceStatus())
-
-        val corrected = tools.execute(PlannedStep(
-            "6", "confirm_invoice",
-            JSONObject().put("expected_customer_name", "آقای احمدی")
-                .put("expected_product_name", "مبل").put("expected_total_toman", 78_000_000L)
-        ))
-        assertTrue(corrected.summary, corrected.success)
+        val confirmed = tools.execute(PlannedStep("5", "confirm_invoice", JSONObject()))
+        assertTrue(confirmed.summary, confirmed.success)
         assertEquals("CONFIRMED_SIMULATED", tools.currentInvoiceStatus())
     }
 
