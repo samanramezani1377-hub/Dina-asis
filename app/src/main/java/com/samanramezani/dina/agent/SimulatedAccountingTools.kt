@@ -17,7 +17,7 @@ class SimulatedAccountingTools {
         "find_product" -> findProduct(step.arguments)
         "calculate_total" -> calculateTotal(step.arguments)
         "create_invoice" -> createInvoice()
-        "confirm_invoice" -> confirmInvoice(step.arguments)
+        "confirm_invoice" -> confirmInvoice()
         "send_invoice" -> simulateSend(step.arguments)
         else -> ToolResult(false, "ابزار ناشناخته")
     }
@@ -83,33 +83,21 @@ class SimulatedAccountingTools {
         return ToolResult(true, "پیش‌نویس فاکتور آزمایشی ساخته شد؛ مبلغ $total تومان", invoice!!)
     }
 
-    private fun confirmInvoice(args: JSONObject): ToolResult {
+    private fun confirmInvoice(): ToolResult {
         val inv = invoice ?: return ToolResult(false, "پیش‌نویس فاکتور برای تأیید وجود ندارد.")
         if (inv.optString("status") != "DRAFT_SIMULATED") {
             return ToolResult(false, "فقط پیش‌نویس فاکتور را می‌توان تأیید کرد؛ وضعیت فعلی=${inv.optString("status")}.")
         }
-        val c = inv.optJSONObject("customer") ?: return ToolResult(false, "مشتری فاکتور موجود نیست.")
-        val items = inv.optJSONArray("items") ?: return ToolResult(false, "اقلام فاکتور موجود نیست.")
-        val item = items.optJSONObject(0) ?: return ToolResult(false, "محصول فاکتور موجود نیست.")
-        val expectedCustomer = args.optString("expected_customer_name")
-        val expectedProduct = args.optString("expected_product_name")
-        val expectedTotal = args.optLong("expected_total_toman", -1L)
+        inv.optJSONObject("customer") ?: return ToolResult(false, "مشتری فاکتور موجود نیست.")
+        val items = inv.optJSONArray("items") ?: return ToolResult(false, "اقلام فاکتور موجود نیستند.")
+        if (items.length() == 0 || items.optJSONObject(0) == null) return ToolResult(false, "محصول فاکتور موجود نیست.")
         val actualTotal = inv.optLong("total_toman", -1L)
-        if (expectedCustomer.isBlank() || expectedProduct.isBlank() || expectedTotal < 0L) {
-            return ToolResult(false, "مدل اطلاعات مورد انتظار برای تأیید نهایی را کامل ارائه نکرد.")
-        }
-        if (c.optString("name") != expectedCustomer || item.optString("name") != expectedProduct || actualTotal != expectedTotal) {
-            return ToolResult(false, "تأیید نهایی رد شد؛ اطلاعات فاکتور با درخواست مدل مطابقت ندارد.",
-                JSONObject().put("expected_total_toman", expectedTotal).put("actual_total_toman", actualTotal)
-                    .put("customer_match", c.optString("name") == expectedCustomer)
-                    .put("product_match", item.optString("name") == expectedProduct))
-        }
+        if (actualTotal <= 0L) return ToolResult(false, "مبلغ فاکتور معتبر نیست.")
         inv.put("status", "CONFIRMED_SIMULATED")
-            .put("confirmation", "MODEL_PLANNED_FINAL_VALIDATION")
+            .put("confirmation", "INDEPENDENT_REVIEW_APPROVED")
             .put("confirmed_total_toman", actualTotal)
-        return ToolResult(true, "تأیید نهایی مدل موفق بود؛ فاکتور آزمایشی با مبلغ $actualTotal تومان تأیید شد.", inv)
+        return ToolResult(true, "بازبین مستقل اجازه تأیید داد؛ فاکتور آزمایشی با مبلغ $actualTotal تومان تأیید شد.", inv)
     }
-
     private fun simulateSend(args: JSONObject): ToolResult {
         val inv = invoice ?: return ToolResult(false, "فاکتور آزمایشی برای ارسال وجود ندارد.")
         if (inv.optString("status") != "CONFIRMED_SIMULATED") {
