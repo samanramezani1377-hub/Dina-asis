@@ -2,9 +2,9 @@ package com.samanramezani.dina.agent
 
 import org.json.JSONObject
 
-/** Accepts the prototype JSON plan and BotPsy's XML-style tool-call payload. */
+/** Parses Qwen-style XML tool calls or a normal final/clarification response. */
 object AgentPlanParser {
-    private val allowedTools = setOf("find_customer", "find_product", "calculate_total", "create_invoice", "confirm_invoice", "send_invoice")
+    private val allowedTools = AgentToolRegistry.names()
     private val toolCallRegex = Regex("<tool_call>(.*?)</tool_call>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
     private val functionRegex = Regex("<function\\s*=\\s*([a-zA-Z0-9_]+)\\s*>", RegexOption.IGNORE_CASE)
     private val parameterRegex = Regex("<parameter\\s*=\\s*([a-zA-Z0-9_]+)\\s*>(.*?)</parameter>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
@@ -15,35 +15,41 @@ object AgentPlanParser {
             val steps = calls.mapIndexed { index, match ->
                 val body = match.groupValues[1]
                 val tool = functionRegex.find(body)?.groupValues?.get(1)
-                    ?: error("BotPsy tool call #\${index + 1} has no function name.")
+                    ?: error("Tool call #${index + 1} has no function name.")
                 require(tool in allowedTools) { "Disallowed model tool: $tool" }
                 val args = JSONObject()
                 parameterRegex.findAll(body).forEach { parameter ->
                     val name = parameter.groupValues[1]
                     val value = parameter.groupValues[2].trim()
                         .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+                    require(!args.has(name)) { "Duplicate parameter $name in $tool." }
                     args.put(name, coerceValue(name, value))
                 }
-                PlannedStep((index + 1).toString(), tool, args)
+                val step = PlannedStep((index + 1).toString(), tool, args)
+                AgentToolRegistry.validate(step)?.let { error(it) }
+                step
             }
             return AgentPlan("BotPsy tool-call plan", false, emptyList(), steps, modelOutput)
         }
 
         if (modelOutput.isNotBlank() && !modelOutput.contains('{')) {
-            // Never expose the model's private <think> block as a user-facing question.
-            // If generation ended before </think>, treat it as an incomplete response.
             val thinkStart = modelOutput.indexOf("<think>", ignoreCase = true)
             val thinkEnd = modelOutput.indexOf("</think>", ignoreCase = true)
+            if (thinkStart >= 0 && thinkEnd < 0) error("Thinking block is incomplete; no action was produced.")
             val visible = when {
-                thinkStart >= 0 && thinkEnd < 0 -> ""
                 thinkEnd >= 0 -> modelOutput.substring(thinkEnd + "</think>".length)
                 else -> modelOutput
             }.replace(Regex("<\\|(?:im_start|im_end|channel|final)[^>]*>"), "").trim()
-            val question = visible.ifBlank { "مدل نتوانست فراخوانی ابزار معتبری تولید کند؛ پاسخ ناقص بود." }
-            return AgentPlan("Clarification requested by BotPsy", true, listOf(question), emptyList(), modelOutput)
+            require(visible.isNotBlank()) { "Model produced neither a tool call nor a final response." }
+            val isQuestion = visible.contains('؟') || visible.contains('?')
+            return if (isQuestion) {
+                AgentPlan("Clarification requested by BotPsy", true, listOf(visible), emptyList(), modelOutput)
+            } else {
+                AgentPlan("BotPsy final response", false, emptyList(), emptyList(), modelOutput, visible)
+            }
         }
-        val jsonText = extractJson(modelOutput)
-        val root = JSONObject(jsonText)
+
+        val root = JSONObject(extractJson(modelOutput))
         val questions = root.optJSONArray("clarification_questions")?.let { array ->
             (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
         }.orEmpty()
@@ -52,11 +58,13 @@ object AgentPlanParser {
             val item = array!!.getJSONObject(i)
             val tool = item.getString("tool")
             require(tool in allowedTools) { "Disallowed model tool: $tool" }
-            PlannedStep(item.optString("id", "step-" + (i + 1)), tool, item.optJSONObject("arguments") ?: JSONObject())
+            val step = PlannedStep(item.optString("id", "step-" + (i + 1)), tool, item.optJSONObject("arguments") ?: JSONObject())
+            AgentToolRegistry.validate(step)?.let { error(it) }
+            step
         }
         val needs = root.optBoolean("needs_clarification", false)
         require(needs || steps.isNotEmpty()) { "Model produced no executable steps." }
-        return AgentPlan(root.optString("summary", "Plan generated."), needs, questions, steps, jsonText)
+        return AgentPlan(root.optString("summary", "Plan generated."), needs, questions, steps, modelOutput)
     }
 
     private fun coerceValue(name: String, raw: String): Any {
@@ -78,7 +86,7 @@ object AgentPlanParser {
         for (i in start until text.length) {
             val c = text[i]
             if (inString) {
-                if (escaped) escaped = false else if (c == '\\') escaped = true else if (c == '"') inString = false
+                if (escaped) escaped = false else if (c == '\\\\') escaped = true else if (c == '"') inString = false
             } else when (c) {
                 '"' -> inString = true
                 '{' -> depth++
