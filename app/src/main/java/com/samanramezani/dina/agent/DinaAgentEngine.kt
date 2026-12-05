@@ -166,6 +166,9 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val tools = SimulatedAccountingTools()
         val explicitlyRequestsSend = request.contains("ارسال") || request.contains("بفرست") ||
             request.contains("send", ignoreCase = true)
+        val invoiceRequested = request.contains("فاکتور") || request.contains("صورتحساب")
+        val explicitlyRequestsConfirmation = request.contains("تأیید") || request.contains("تایید") ||
+            request.contains("confirm", ignoreCase = true)
         val attempted = mutableMapOf<String, ToolResult>()
         var inputTokens = 0
         var outputTokens = 0
@@ -286,9 +289,30 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 break
             }
             if (plan.finalAnswer != null) {
+                val invoiceStatus = tools.currentInvoiceStatus()
+                val goalSatisfied = when {
+                    invoiceRequested && explicitlyRequestsSend -> invoiceStatus == "SENT_SIMULATED"
+                    invoiceRequested && explicitlyRequestsConfirmation -> invoiceStatus == "CONFIRMED_SIMULATED" || invoiceStatus == "SENT_SIMULATED"
+                    invoiceRequested -> invoiceStatus in setOf("DRAFT_SIMULATED", "CONFIRMED_SIMULATED", "SENT_SIMULATED")
+                    else -> true
+                }
+                if (!goalSatisfied) {
+                    logs.warn("BotPsy پاسخ نهایی داد اما وضعیت ابزارها هنوز هدف کاربر را برآورده نمی‌کند؛ فرصت ادامه داده می‌شود.")
+                    history += "<|im_start|>assistant\\n<think>\\n" + raw + "<|im_end|>\\n"
+                    val expected = when {
+                        explicitlyRequestsSend -> "SENT_SIMULATED"
+                        explicitlyRequestsConfirmation -> "CONFIRMED_SIMULATED"
+                        else -> "DRAFT_SIMULATED or a later invoice state"
+                    }
+                    history += toolResponse(
+                        ToolResult(false, "The requested invoice goal is not complete. Current invoice status=$invoiceStatus; required status=$expected. Continue using any valid tool sequence, or ask the user for missing information."),
+                        "goal_validation"
+                    )
+                    continue
+                }
                 finalAnswer = plan.finalAnswer
                 completed = true
-                logs.info("BotPsy پاسخ نهایی تولید کرد.")
+                logs.info("BotPsy پاسخ نهایی تولید کرد و وضعیت ابزارها هدف درخواست را تأیید می‌کند.")
                 break
             }
             if (plan.steps.isEmpty()) {
