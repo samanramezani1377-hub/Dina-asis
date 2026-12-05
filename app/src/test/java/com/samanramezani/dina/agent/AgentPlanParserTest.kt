@@ -53,6 +53,11 @@ class AgentPlanParserTest {
         AgentPlanParser.parse("<think>Let me inspect the available tools and decide what to call...")
     }
 
+    @Test(expected = IllegalStateException::class)
+    fun rejectsTruncatedThinkingWithoutThePromptPrefix() {
+        AgentPlanParser.parse("The model is still reasoning but did not close its thinking block")
+    }
+
     @Test fun treatsPlainBotPsyTextAsClarification() {
         val plan = AgentPlanParser.parse("لطفاً مبلغ فاکتور را مشخص کنید.")
         assertTrue(plan.needsClarification)
