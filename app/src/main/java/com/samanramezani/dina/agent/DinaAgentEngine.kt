@@ -262,14 +262,15 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         for (turn in 1..maxTurns) {
             val conversation = compactContextIfNeeded()
             val promptTokens = runCatching { NativeLlamaCpp.countTokens(conversation) }.getOrDefault(0).coerceAtLeast(0)
+            val maxOutputTokens = (contextLimit - promptTokens - 256).coerceAtLeast(256).coerceAtMost(3072)
             inputTokens += promptTokens
-            logs.info("BotPsy نوبت $turn/$maxTurns؛ input=$promptTokens | سقف ورودی=$inputBudget | سقف خروجی=2048 | grammar=off | presence_penalty=1.5")
+            logs.info("BotPsy نوبت $turn/$maxTurns؛ input=$promptTokens | سقف ورودی=$inputBudget | سقف خروجی=$maxOutputTokens | grammar=off | presence_penalty=0.0")
             val turnOutput = StringBuilder()
             var turnStats: NativeGenerationStats? = null
             try {
                 NativeLlamaCpp.generate(
                     prompt = conversation,
-                    maxTokens = 3072,
+                    maxTokens = maxOutputTokens,
                     temperature = 0.2f,
                     topK = 40,
                     topP = 0.95f,
@@ -530,7 +531,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             append("<|im_start|>system\n")
             append("""You are an independent final-result reviewer. This is a new, stateless review: you have no conversation history or memory. Use only the evidence in the next message.
 Audit the candidate against the ORIGINAL USER REQUEST and actual executed tool results, not merely against the model's plan. You do not execute tools and must not invent facts.
-The evidence includes review_stage. For PRE_CONFIRMATION, audit the pending confirm_invoice arguments against the original request and all preceding executed tool results. Decide whether confirmation is safe BEFORE the confirmation tool runs; do not require a final answer, and leave corrected_final_answer empty when approved. Reject any missing or mismatched amount, product/model, customer, or quantity and give BotPsy a precise retry_instruction. For FINAL_RESULT, also audit the candidate final answer.
+The evidence includes review_stage. For PRE_CONFIRMATION, audit the pending confirm_invoice arguments against the original request and all preceding executed tool results. Only approve confirmation if the user explicitly requested confirmation and every material fact is supported. Decide whether confirmation is safe BEFORE the confirmation tool runs; do not require a final answer, and leave corrected_final_answer empty when approved. Reject any missing or mismatched amount, product/model, customer, or quantity and give BotPsy a precise retry_instruction. For FINAL_RESULT, also audit the candidate final answer.
 Carefully interpret the user's language, including Persian number words, Persian/Arabic digits, magnitude words such as thousand and million, currency units, full product model names, customer names, quantity, and requested action. Compare the meaning and scale of amounts in the request with product arguments, calculated totals, invoice data, and final answer. For example, a phrase meaning 61 million and 800 thousand Toman means 61,800,000 Toman, not 61,800 Toman. This is a general language-understanding task, not a special-case rule.
 Check that complete product names and model/variant suffixes are preserved; customer, quantity, unit price, total, and action status agree; and simulated actions are never described as real-world actions.
 If any material fact in executed evidence conflicts with or omits a fact required by the original request, choose REJECT, set execution_consistent=false, list each concrete mismatch in issues, and provide a precise retry_instruction for BotPsy. BotPsy will receive your feedback and choose how to correct its own plan and tool calls.
@@ -621,7 +622,7 @@ Extract the exact price from the original request. Interpret Persian and Arabic 
 Never invent values, tool results, records, or completed actions.
 Use the Qwen XML tool-call format and declared function/parameter names. Include required parameters and use ASCII digits for numeric values. Escape XML special characters in parameter values (for example &amp;, &lt;, &gt;, &quot;). You may return multiple tool_call blocks when appropriate. Do not claim completion in the same response as tool calls. You may reason before tool calls inside the thinking block.
 If a required value is missing or genuinely ambiguous, ask one concise clarification question instead of guessing. If a tool returns an error, understand the error, correct the call or choose another valid route; never repeat an identical failed call unchanged.
-Only call send_invoice when the user explicitly asks to send. The send tool itself requires a confirmed invoice.
+Only call confirm_invoice when the user explicitly asks for confirmation; creating a draft does not imply confirmation. Only call send_invoice when the user explicitly asks to send. The send tool itself requires a confirmed invoice.
 When the user's goal is complete, provide a concise final answer without another tool call. These are local simulated tools only; never claim that a real invoice, message, or external action was created, confirmed, or sent.""".trimIndent())
         append("\n<|im_end|>\n<|im_start|>user\n")
         append(request.trim())
