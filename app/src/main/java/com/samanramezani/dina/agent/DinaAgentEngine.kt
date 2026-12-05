@@ -415,6 +415,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                         userRequestedConfirmation = true, userRequestedSend = explicitlyRequestsSend,
                         invoiceCreationRequested = invoiceRequested)
                     while (gate.optString("decision") == "REVIEW_ERROR" && preConfirmationReviewAttempts < 3) {
+                        logs.warn("بازبینی پیش از تأیید به علت خطای فنی؛ تلاش مجدد ${preConfirmationReviewAttempts + 1}/3")
                         preConfirmationReviewAttempts++
                         gate = reviewFinalResult(request, "", "PENDING_CONFIRMATION", planned, executed, tools, "PRE_CONFIRMATION",
                             userRequestedConfirmation = true, userRequestedSend = explicitlyRequestsSend,
@@ -555,6 +556,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("user_requested_confirmation", userRequestedConfirmation)
             .put("user_requested_send", userRequestedSend).put("invoice_creation_requested", invoiceCreationRequested)
             .put("required_invoice_status", when {
+                reviewStage == "PRE_CONFIRMATION" -> "DRAFT_SIMULATED"
                 userRequestedSend -> "SENT_SIMULATED"
                 userRequestedConfirmation -> "CONFIRMED_SIMULATED"
                 invoiceCreationRequested -> "DRAFT_SIMULATED"
