@@ -262,7 +262,7 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeSetCacheDirectory(
 static void disable_speculative_runtime(const char * reason) {
     set_spec_phase("DISABLE_BEGIN");
     append_native_trace((std::string("SPECULATIVE_DISABLED reason=") + (reason ? reason : "unknown")).c_str());
-    if (g_spec) {
+    if (g_spec && grammar_text.empty()) {
         set_spec_phase("DISABLE_FREE_SPEC");
         common_speculative_free(g_spec);
         g_spec = nullptr;
@@ -372,9 +372,9 @@ static bool init_speculative_runtime() {
         return false;
     }
 }
-static common_params_sampling spec_sampling(float temperature,int top_k,float top_p,float min_p){
+static common_params_sampling spec_sampling(float temperature,int top_k,float top_p,float min_p,float presence_penalty){
     common_params_sampling p; p.top_k=std::max(0,top_k); p.top_p=std::clamp(top_p,0.f,1.f); p.min_p=std::clamp(min_p,0.f,1.f);
-    p.temp=std::max(0.f,temperature); p.penalty_last_n=64; p.penalty_repeat=1.1f;
+    p.temp=std::max(0.f,temperature); p.penalty_last_n=64; p.penalty_repeat=presence_penalty > 0.f ? 1.0f : 1.1f; p.penalty_freq=0.f; p.penalty_present=std::max(0.f,presence_penalty);
     p.samplers={COMMON_SAMPLER_TYPE_PENALTIES,COMMON_SAMPLER_TYPE_TOP_K,COMMON_SAMPLER_TYPE_TOP_P,COMMON_SAMPLER_TYPE_MIN_P,COMMON_SAMPLER_TYPE_TEMPERATURE};
     return p;
 }
@@ -391,7 +391,7 @@ static bool emit_spec_token(JNIEnv *env, jobject listener, jmethodID on_token, c
     return true;
 }
 
-static int generate_spec(JNIEnv *env, jobject listener, jmethodID on_token, const std::vector<llama_token>& inp, int max_tokens, float temperature, int top_k, float top_p, float min_p) {
+static int generate_spec(JNIEnv *env, jobject listener, jmethodID on_token, const std::vector<llama_token>& inp, int max_tokens, float temperature, int top_k, float top_p, float min_p, float presence_penalty) {
     int draft_tokens = 0, accepted_tokens = 0, steps = 0;
     const auto speculative_started = std::chrono::steady_clock::now();
     auto finish = [&]() {
@@ -417,7 +417,7 @@ static int generate_spec(JNIEnv *env, jobject listener, jmethodID on_token, cons
     llama_memory_clear(llama_get_memory(g_context), true);
     llama_memory_clear(llama_get_memory(dctx), true);
 
-    common_params_sampling sp = spec_sampling(temperature, top_k, top_p, min_p);
+    common_params_sampling sp = spec_sampling(temperature, top_k, top_p, min_p, presence_penalty);
     common_sampler_ptr smp(common_sampler_init(g_model, sp));
     const llama_vocab * vocab = llama_model_get_vocab(g_model);
     if (!smp || !vocab) {
@@ -903,6 +903,8 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
         jint top_k,
         jfloat top_p,
         jfloat min_p,
+        jstring jgrammar,
+        jfloat presence_penalty,
         jint cache_prefix_tokens,
         jint continuation_prefix_tokens,
         jobject listener) {
@@ -914,6 +916,15 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
     if (!prompt) { checkpoint("NATIVE_GENERATE_PROMPT_UTF8_FAILED"); return 3; }
     const std::string prompt_text(prompt);
     env->ReleaseStringUTFChars(jprompt, prompt);
+    std::string grammar_text;
+    if (jgrammar) {
+        const char * grammar_chars = env->GetStringUTFChars(jgrammar, nullptr);
+        if (grammar_chars) {
+            grammar_text.assign(grammar_chars);
+            env->ReleaseStringUTFChars(jgrammar, grammar_chars);
+        }
+    }
+    const float safe_presence_penalty = std::clamp((float) presence_penalty, 0.0f, 2.0f);
     g_stop.store(false, std::memory_order_relaxed);
 
     if (!g_model || !g_context) {
@@ -940,7 +951,7 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
             // mistake speculative memory for the cached token sequence.
             clear_android_generation_cache();
             append_native_trace("NATIVE_KV_CACHE_INVALIDATED reason=speculative_generation");
-            const int sr=generate_spec(env,listener,spec_on_token,spec_tokens,std::min((int)max_tokens,spec_capacity),(float)temperature,(int)top_k,(float)top_p,(float)min_p);
+            const int sr=generate_spec(env,listener,spec_on_token,spec_tokens,std::min((int)max_tokens,spec_capacity),(float)temperature,(int)top_k,(float)top_p,(float)min_p,safe_presence_penalty);
             append_native_trace((std::string("SPECULATIVE_GENERATE_RETURNED code=")+std::to_string(sr)).c_str());
             if (spec_listener_class) env->DeleteLocalRef(spec_listener_class);
             if(sr==0||sr==9)return sr;
@@ -967,6 +978,16 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
     const int k = std::max(0, (int) top_k);
     const float p = std::clamp((float) top_p, 0.0f, 1.0f);
     const float mp = std::clamp((float) min_p, 0.0f, 1.0f);
+    if (!grammar_text.empty()) {
+        llama_sampler * grammar_sampler = llama_sampler_init_grammar(vocab, grammar_text.c_str(), "root");
+        if (!grammar_sampler) {
+            llama_sampler_free(sampler);
+            checkpoint("NATIVE_GENERATE_GRAMMAR_INIT_FAILED");
+            return 7;
+        }
+        llama_sampler_chain_add(sampler, grammar_sampler);
+        append_native_trace("NATIVE_GENERATION_GRAMMAR_ENABLED");
+    }
     if (temp <= 0.0f) {
         llama_sampler_chain_add(sampler, llama_sampler_init_greedy());
     } else {
@@ -974,10 +995,10 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
         // repeat penalty of 1.1 by default, but the native path previously
         // ignored it entirely. Apply it before top-k/top-p so the candidate
         // set is shaped once and sampling remains bounded.
-        constexpr float kRepeatPenalty = 1.1f;
+        const float repeat_penalty = safe_presence_penalty > 0.0f ? 1.0f : 1.1f;
         constexpr int kRepeatLastN = 64;
         llama_sampler_chain_add(sampler, llama_sampler_init_penalties(
-            llama_vocab_n_tokens(vocab), kRepeatLastN, kRepeatPenalty, 0.0f, 0.0f));
+            llama_vocab_n_tokens(vocab), kRepeatLastN, repeat_penalty, 0.0f, safe_presence_penalty));
         if (k > 0) llama_sampler_chain_add(sampler, llama_sampler_init_top_k(k));
         if (p > 0.0f && p < 1.0f) llama_sampler_chain_add(sampler, llama_sampler_init_top_p(p, 1));
         if (mp > 0.0f) llama_sampler_chain_add(sampler, llama_sampler_init_min_p(mp, 1));
