@@ -30,7 +30,7 @@ class AgentPlanParserTest {
         assertEquals(1, plan.questions.size)
     }
 
-    @Test fun parsesBotPsyXmlToolCallsAndNumericParameters() {
+    @Test fun parsesLFM3XmlToolCallsAndNumericParameters() {
         val raw = """
             <tool_call>
             <function=find_customer>
@@ -53,7 +53,7 @@ class AgentPlanParserTest {
         assertEquals(61800000L, plan.steps[1].arguments.getLong("unit_price_toman"))
     }
 
-    @Test(expected = IllegalArgumentException::class) fun rejectsUnknownBotPsyFunctions() {
+    @Test(expected = IllegalArgumentException::class) fun rejectsUnknownLFM3Functions() {
         AgentPlanParser.parse("<tool_call><function=transfer_money><parameter=amount>500</parameter></function></tool_call>")
     }
 
@@ -67,7 +67,7 @@ class AgentPlanParserTest {
         AgentPlanParser.parse("The model is still reasoning but did not close its thinking block")
     }
 
-    @Test fun treatsPlainBotPsyTextAsClarification() {
+    @Test fun treatsPlainLFM3TextAsClarification() {
         val plan = AgentPlanParser.parse("لطفاً مبلغ فاکتور را مشخص کنید.")
         assertTrue(plan.needsClarification)
         assertTrue(plan.questions.single().contains("مبلغ"))
