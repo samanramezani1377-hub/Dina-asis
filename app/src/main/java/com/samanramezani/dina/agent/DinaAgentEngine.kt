@@ -195,6 +195,11 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 "\n</tool_response><|im_end|>\n"
         }
 
+        fun assistantHistory(raw: String): String {
+            val complete = if (raw.contains("</think>", ignoreCase = true)) raw else raw + "</think>\n\n"
+            return "<|im_start|>assistant\n<think>\n" + complete + "<|im_end|>\n"
+        }
+
         fun currentConversation(): String =
             basePrompt + history.joinToString("") + "<|im_start|>assistant\n<think>\n"
 
@@ -274,7 +279,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             } catch (t: Throwable) {
                 parseFailures++
                 logs.error("خروجی BotPsy در نوبت $turn با قرارداد ابزارها سازگار نبود؛ فرصت اصلاح=$parseFailures", t)
-                history += "<|im_start|>assistant\n<think>\n" + raw + "<|im_end|>\n"
+                history += assistantHistory(raw)
                 val feedback = ToolResult(false,
                     "Invalid tool response: ${t.message ?: "schema or format error"}. Read the tool schemas and return one corrected valid tool call or a concise clarification question.")
                 history += toolResponse(feedback, "validation")
