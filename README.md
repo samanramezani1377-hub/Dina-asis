@@ -14,7 +14,7 @@ This branch replaces the BotPsy model profile with **LiquidAI/LFM3-1.7B** while 
 - Native runtime remains CPU-only for this agent app, arm64-v8a only; Vulkan is disabled. The existing OpenCL build configuration is retained but the app requests zero GPU layers.
 - The model is text-only. The official language list does not include Persian, so Persian accounting accuracy must be measured rather than assumed.
 
-The app selects the LFM3 profile when the imported GGUF filename contains `lfm3` (case-insensitive). Keep the original LFM3 model filename when importing it; do not rename it to a generic name.
+The model weights are not bundled in the APK; import the GGUF from device storage using Dina's model picker. The app selects the LFM3 profile when the imported GGUF filename contains `lfm3` (case-insensitive). Keep the original LFM3 model filename when importing it; do not rename it to a generic name.
 
 ## LFM3 integration
 
