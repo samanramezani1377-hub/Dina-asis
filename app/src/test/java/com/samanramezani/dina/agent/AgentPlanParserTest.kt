@@ -48,10 +48,9 @@ class AgentPlanParserTest {
         AgentPlanParser.parse("<tool_call><function=transfer_money><parameter=amount>500</parameter></function></tool_call>")
     }
 
-    @Test fun doesNotExposeThinkingAsClarificationWhenOutputIsTruncated() {
-        val plan = AgentPlanParser.parse("<think>Let me inspect the available tools and decide what to call...")
-        assertTrue(plan.needsClarification)
-        assertEquals("مدل نتوانست فراخوانی ابزار معتبری تولید کند؛ پاسخ ناقص بود.", plan.questions.single())
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsAnIncompleteThinkingBlockSoTheAgentCanRetry() {
+        AgentPlanParser.parse("<think>Let me inspect the available tools and decide what to call...")
     }
 
     @Test fun treatsPlainBotPsyTextAsClarification() {
@@ -59,5 +58,30 @@ class AgentPlanParserTest {
         assertTrue(plan.needsClarification)
         assertTrue(plan.questions.single().contains("مبلغ"))
         assertTrue(plan.steps.isEmpty())
+    }
+
+    @Test fun parsesAPlainFinalAnswerAfterThinking() {
+        val plan = AgentPlanParser.parse("reasoning</think>\\n\\nفاکتور آزمایشی آماده شد.")
+        assertFalse(plan.needsClarification)
+        assertEquals("فاکتور آزمایشی آماده شد.", plan.finalAnswer)
+    }
+
+    @Test fun allowsCalculateTotalWithoutOverrides() {
+        val plan = AgentPlanParser.parse("<tool_call><function=calculate_total>\\n</function></tool_call>")
+        assertEquals("calculate_total", plan.steps.single().tool)
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun rejectsMissingRequiredProductParameters() {
+        AgentPlanParser.parse("<tool_call><function=find_product><parameter=name>سرویس خواب</parameter></function></tool_call>")
+    }
+
+    @Test fun exposesAllToolSchemasAndConstrainedGrammar() {
+        val schemas = AgentToolRegistry.promptToolsJson()
+        val grammar = AgentToolRegistry.botPsyGrammar()
+        assertTrue(schemas.contains("calculate_total"))
+        assertTrue(schemas.contains("expected_total_toman"))
+        assertTrue(grammar.contains("find-product"))
+        assertTrue(grammar.contains("send-invoice"))
     }
 }
