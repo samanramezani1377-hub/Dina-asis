@@ -10,6 +10,8 @@ class SimulatedAccountingTools {
     private var product: JSONObject? = null
     private var invoice: JSONObject? = null
 
+    fun currentInvoiceStatus(): String? = invoice?.optString("status")?.takeIf { it.isNotBlank() }
+
     fun execute(step: PlannedStep): ToolResult = when (step.tool) {
         "find_customer" -> findCustomer(step.arguments)
         "find_product" -> findProduct(step.arguments)
