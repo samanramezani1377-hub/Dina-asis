@@ -349,7 +349,7 @@ Do not invent tools, fields, customer records, products, prices, or successful r
 For an invoice request, emit ONE next tool call only, then wait for its tool_response before choosing the next call.
 Required order: find_customer(name), find_product(name, quantity, unit_price_toman), calculate_total(quantity, unit_price_toman), create_invoice(), confirm_invoice(expected_customer_name, expected_product_name, expected_total_toman).
 Use integer Toman values with no separators for numeric parameters.
-The customer, product, quantity, and price must match the user's request exactly.
+The customer, product, quantity, and price must match the user's request exactly. Preserve names and product descriptions in the original language and script; never translate or shorten them. For a product with both a type and a model name, keep the full phrase (for example: سرویس خواب اوونتوس), not only the generic type. Treat a singular product phrase such as one service as quantity 1 unless the user states otherwise.
 If any required value is missing or ambiguous, do not call tools; return a concise clarification question as plain text.
 Only add send_invoice if the user explicitly requests sending. It must come after confirm_invoice.
 These are local simulated tools only. Never claim that a real invoice was created, confirmed, or sent.""".trimIndent())
