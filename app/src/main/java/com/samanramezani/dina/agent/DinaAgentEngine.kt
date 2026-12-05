@@ -19,14 +19,14 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     private fun isSendExplicitlyRequested(request: String): Boolean {
         val text = request.lowercase()
         val asks = Regex("(ارسال|بفرست|send|deliver)").containsMatchIn(text)
-        val negated = Regex("(ارسال\\s*(نکن|نمی|نشود)|نفرست|عدم\\s*ارسال|نمی\\s*خوام.*ارسال|do\\s+not\\s+send|don't\\s+send|not\\s+send)").containsMatchIn(text)
+        val negated = Regex("(بدون\\s*ارسال|ارسال\\s*(نکن|نمی|نشود|نشه)|نفرست|عدم\\s*ارسال|نمی\\s*خوام.*ارسال|do\\s+not\\s+send|don't\\s+send|not\\s+send)").containsMatchIn(text)
         return asks && !negated
     }
 
     private fun isConfirmationExplicitlyRequested(request: String): Boolean {
         val text = request.lowercase()
         val asks = Regex("(تأیید|تایید|confirm)").containsMatchIn(text)
-        val negated = Regex("(تأیید\\s*نکن|تایید\\s*نکن|تأیید\\s*نمی|تایید\\s*نمی|تأیید\\s*نشود|تایید\\s*نشود|do\\s+not\\s+confirm|don't\\s+confirm)").containsMatchIn(text)
+        val negated = Regex("(بدون\\s*(تأیید|تایید)|تأیید\\s*نکن|تایید\\s*نکن|تأیید\\s*نمی|تایید\\s*نمی|تأیید\\s*نشود|تایید\\s*نشود|do\\s+not\\s+confirm|don't\\s+confirm|confirm\\s+not)").containsMatchIn(text)
         return asks && !negated
     }
 
