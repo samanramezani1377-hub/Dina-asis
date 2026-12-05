@@ -37,7 +37,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val shorthandTask = Regex("^(فاکتور|صورتحساب|invoice)(\\s|$)").containsMatchIn(text)
         val asksForExplanation = Regex("(چیست|چیه|چطور|چگونه|توضیح|تعریف|نمونه|قالب|what is|how to|explain)").containsMatchIn(text)
         val negated = Regex("(فاکتور.*(نساز|ایجاد نکن)|صورتحساب.*(نساز|ایجاد نکن)|don't create.*invoice|do not create.*invoice)").containsMatchIn(text)
-        return mentionsInvoice && (createVerb || shorthandTask && !asksForExplanation) && !negated
+        return mentionsInvoice && (createVerb || shorthandTask) && !asksForExplanation && !negated
     }
 
     suspend fun loadModel(file: File, contextLength: Int = 8192) = withContext(Dispatchers.IO) {
