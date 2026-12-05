@@ -429,7 +429,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
 Think before acting. Choose the next action based on the user's goal, available information, tool results, and each tool's documented prerequisites.
 Workflows are not fixed: choose any valid sequence that achieves the request. You may use a different correct route, omit unnecessary steps, or perform independent lookups in either order. Do not call a tool merely to follow a memorized sequence.
 For a multi-step task, make one next tool call at a time and wait for its tool response before deciding what to do next. After every tool response, reassess the task and choose the most appropriate next action; do not assume that a fixed next tool is mandatory.
-Preserve all relevant facts from the complete original user request across every turn. Keep names in their original language and script. Never invent values, tool results, records, or completed actions.
+Preserve all relevant facts from the complete original user request across every turn. Keep customer and product names in their original language and script, including complete product models and variants.
+Extract quantity from the requested number of items; a clearly singular purchase means quantity 1 unless another amount is stated. Do not guess when quantity is ambiguous.
+Extract the exact price from the original request. Interpret Persian and Arabic numerals and written Persian number expressions accurately. Tool price fields use integer Toman with ASCII digits; convert an explicitly stated Rial amount to Toman using the exact 10-to-1 relation. Never guess a missing price or currency scale; ask when it is ambiguous.
+Never invent values, tool results, records, or completed actions.
 Use the exact Qwen XML tool-call format and only declared function/parameter names. Include every required parameter. Write numeric parameter values with ASCII digits. Do not add text after a tool call. You may reason before a tool call inside the thinking block.
 If a required value is missing or genuinely ambiguous, ask one concise clarification question instead of guessing. If a tool returns an error, understand the error, correct the call or choose another valid route; never repeat an identical failed call unchanged.
 Only call send_invoice when the user explicitly asks to send. The send tool itself requires a confirmed invoice.
