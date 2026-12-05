@@ -16,6 +16,20 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     fun isLoaded() = loaded
     fun loadedModelPath() = loadedPath
 
+    private fun explicitlyRequestsSend(request: String): Boolean {
+        val text = request.lowercase()
+        val asks = Regex("(ارسال|بفرست|send|deliver)").containsMatchIn(text)
+        val negated = Regex("(ارسال\\s*نکن|نفرست|عدم\\s*ارسال|do\\s+not\\s+send|don't\\s+send|not\\s+send)").containsMatchIn(text)
+        return asks && !negated
+    }
+
+    private fun explicitlyRequestsConfirmation(request: String): Boolean {
+        val text = request.lowercase()
+        val asks = Regex("(تأیید|تایید|confirm)").containsMatchIn(text)
+        val negated = Regex("(تأیید\\s*نکن|تایید\\s*نکن|تأیید\\s*نمی|تایید\\s*نمی|do\\s+not\\s+confirm|don't\\s+confirm)").containsMatchIn(text)
+        return asks && !negated
+    }
+
     suspend fun loadModel(file: File, contextLength: Int = 8192) = withContext(Dispatchers.IO) {
         logs.info("بررسی فایل مدل: ${file.name} | حجم=${file.length()} بایت")
         require(file.isFile && file.canRead()) { "فایل GGUF قابل خواندن نیست." }
@@ -102,20 +116,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             return report(request, raw, plan, emptyList(), "NEEDS_INPUT", performance)
         }
 
-        if (request.contains("فاکتور") || request.contains("صورتحساب")) {
-            val required = listOf("find_customer", "find_product", "calculate_total", "create_invoice", "confirm_invoice")
-            val actual = plan.steps.map { it.tool }
-            val explicitlyRequestsSend = request.contains("ارسال") || request.contains("بفرست") ||
-                request.contains("send", ignoreCase = true)
-            val expected = if (explicitlyRequestsSend) required + "send_invoice" else required
-            if (actual != expected) {
-                val reason = "مراحل فاکتور ناقص، اضافه یا نامرتب است؛ مراحل لازم: ${expected.joinToString(" -> ")}"
-                logs.error(reason + " | برنامه مدل: ${actual.joinToString(" -> ")}")
-                return JSONObject(report(request, raw, plan, emptyList(), "FAILED", performance))
-                    .put("plan_validation_error", reason).toString(2)
-            }
-        }
-
         val tools = SimulatedAccountingTools()
         val results = mutableListOf<JSONObject>()
         var failed = false
@@ -133,16 +133,24 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 .put("success", result.success).put("summary", result.summary).put("data", result.data)
             if (!result.success) { failed = true; break }
         }
-        val finalConfirmed = results.any {
+        val invoiceRequest = request.contains("فاکتور") || request.contains("صورتحساب") ||
+            request.contains("invoice", ignoreCase = true)
+        val createdSuccessfully = results.any {
+            it.optString("tool") == "create_invoice" && it.optBoolean("success", false)
+        }
+        val confirmedSuccessfully = results.any {
             it.optString("tool") == "confirm_invoice" && it.optBoolean("success", false)
         }
-        val explicitlyRequestsSend = request.contains("ارسال") || request.contains("بفرست") ||
-            request.contains("send", ignoreCase = true)
         val sentSuccessfully = results.any {
             it.optString("tool") == "send_invoice" && it.optBoolean("success", false)
         }
-        val invoiceRequest = request.contains("فاکتور") || request.contains("صورتحساب")
-        val status = if (failed || (invoiceRequest && (!finalConfirmed || (explicitlyRequestsSend && !sentSuccessfully)))) "FAILED" else "COMPLETED"
+        val status = when {
+            failed -> "FAILED"
+            invoiceRequest && !createdSuccessfully -> "FAILED"
+            explicitlyRequestsConfirmation(request) && !confirmedSuccessfully -> "FAILED"
+            explicitlyRequestsSend(request) && !sentSuccessfully -> "FAILED"
+            else -> "COMPLETED"
+        }
         logs.info("پردازش درخواست پایان یافت؛ status=$status")
         return report(request, raw, plan, results, status, performance)
     }
@@ -156,7 +164,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
 
     /** BotPsy tool-use loop. Tool order is chosen by the model; tool contracts enforce prerequisites. */
     private suspend fun executeBotPsyRequest(request: String): String = withContext(Dispatchers.IO) {
-        logs.info("شروع اجرای چندمرحله‌ای BotPsy؛ حداکثر ۸ نوبت ابزار/پاسخ")
+        logs.info("شروع اجرای چندمرحله‌ای BotPsy")
         val started = System.currentTimeMillis()
         val basePrompt = buildBotPsyPrompt(request)
         val history = mutableListOf<String>()
@@ -164,12 +172,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val planned = mutableListOf<PlannedStep>()
         val executed = mutableListOf<JSONObject>()
         val tools = SimulatedAccountingTools()
-        val explicitlyRequestsSend = request.contains("ارسال") || request.contains("بفرست") ||
-            request.contains("send", ignoreCase = true)
+        val explicitlyRequestsSend = explicitlyRequestsSend(request)
         val invoiceRequested = request.contains("فاکتور") || request.contains("صورتحساب") ||
             request.contains("invoice", ignoreCase = true)
-        val explicitlyRequestsConfirmation = request.contains("تأیید") || request.contains("تایید") ||
-            request.contains("confirm", ignoreCase = true)
+        val explicitlyRequestsConfirmation = explicitlyRequestsConfirmation(request)
         val attempted = mutableMapOf<String, ToolResult>()
         var inputTokens = 0
         var outputTokens = 0
@@ -185,6 +191,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         var contextCompactions = 0
         val contextLimit = runCatching { NativeLlamaCpp.contextLength() }.getOrDefault(8192).coerceAtLeast(4096)
         val inputBudget = (contextLimit - 2200).coerceAtLeast(2048)
+        // Generous runaway guard, not a workflow limit: the model chooses all actions and their order.
+        val maxTurns = maxOf(24, contextLimit / 128)
 
         fun toolResponse(result: ToolResult, tool: String): String {
             val payload = JSONObject()
@@ -235,11 +243,11 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             return prompt
         }
 
-        for (turn in 1..8) {
+        for (turn in 1..maxTurns) {
             val conversation = compactContextIfNeeded()
             val promptTokens = runCatching { NativeLlamaCpp.countTokens(conversation) }.getOrDefault(0).coerceAtLeast(0)
             inputTokens += promptTokens
-            logs.info("BotPsy نوبت $turn/8؛ input=$promptTokens | سقف ورودی=$inputBudget | سقف خروجی=2048 | grammar=on | presence_penalty=1.5")
+            logs.info("BotPsy نوبت $turn/$maxTurns؛ input=$promptTokens | سقف ورودی=$inputBudget | سقف خروجی=2048 | grammar=off | presence_penalty=1.5")
             val turnOutput = StringBuilder()
             var turnStats: NativeGenerationStats? = null
             try {
@@ -250,7 +258,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     topK = 20,
                     topP = 0.95f,
                     minP = 0.0f,
-                    grammar = AgentToolRegistry.botPsyGrammar(),
+                    grammar = null,
                     presencePenalty = 1.5f,
                     onStats = { turnStats = it }
                 ).collect { turnOutput.append(it) }
@@ -284,10 +292,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 val feedback = ToolResult(false,
                     "Invalid tool response: ${t.message ?: "schema or format error"}. Read the tool schemas and return one corrected valid tool call or a concise clarification question.")
                 history += toolResponse(feedback, "validation")
-                if (parseFailures >= 2) {
-                    failed = true
-                    break
-                }
                 continue
             }
 
@@ -330,10 +334,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     ToolResult(false, "No executable action was found. Choose an available tool or ask the user a concise clarification question."),
                     "validation"
                 )
-                if (parseFailures >= 2) {
-                    failed = true
-                    break
-                }
                 continue
             }
 
@@ -378,9 +378,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     toolFailures++
                     logs.warn("ابزار ${step.tool} ناموفق؛ پاسخ خطا به مدل برگردانده می‌شود: ${result.summary}")
                     shouldReplan = true
-                    if (toolFailures >= 4) {
-                        failed = true
-                    }
                     break
                 }
             }
@@ -390,7 +387,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
 
         if (!completed && clarification == null && !failed) {
             failed = true
-            logs.error("BotPsy به سقف ۸ نوبت رسید، بدون پاسخ نهایی یا تکمیل معتبر.")
+            logs.error("BotPsy به سقف ایمنی $maxTurns نوبت رسید، بدون پاسخ نهایی یا تکمیل معتبر.")
         }
         val status = when {
             failed -> "FAILED"
@@ -414,7 +411,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("context_input_budget", inputBudget)
             .put("context_compactions", contextCompactions)
             .put("chat_template", "qwen3.5_botpsy_thinking")
-            .put("grammar_constrained_decoding", true)
+            .put("grammar_constrained_decoding", false)
             .put("sampling", JSONObject().put("temperature", 0.3).put("top_k", 20).put("top_p", 0.95).put("min_p", 0.0).put("presence_penalty", 1.5))
             .put("wall_time_ms", System.currentTimeMillis() - started)
         val finalPlan = AgentPlan(
@@ -443,12 +440,12 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         append("""You are Dina, a local accounting task agent. Use only the functions defined above.
 Think before acting. Choose the next action based on the user's goal, available information, tool results, and each tool's documented prerequisites.
 Workflows are not fixed: choose any valid sequence that achieves the request. You may use a different correct route, omit unnecessary steps, or perform independent lookups in either order. Do not call a tool merely to follow a memorized sequence.
-For a multi-step task, make one next tool call at a time and wait for its tool response before deciding what to do next. After every tool response, reassess the task and choose the most appropriate next action; do not assume that a fixed next tool is mandatory.
+For a multi-step task, you may return multiple tool calls in one response when their order and inputs are already clear. If an action depends on a tool result, call the needed tool and wait for its result before deciding the dependent action. Reassess after every tool response; no fixed sequence is required.
 Preserve all relevant facts from the complete original user request across every turn. Keep customer and product names in their original language and script, including complete product models and variants.
 Extract quantity from the requested number of items; a clearly singular purchase means quantity 1 unless another amount is stated. Do not guess when quantity is ambiguous.
 Extract the exact price from the original request. Interpret Persian and Arabic numerals and written Persian number expressions accurately. Tool price fields use integer Toman with ASCII digits; convert an explicitly stated Rial amount to Toman using the exact 10-to-1 relation. Never guess a missing price or currency scale; ask when it is ambiguous.
 Never invent values, tool results, records, or completed actions.
-Use the exact Qwen XML tool-call format and only declared function/parameter names. Include every required parameter. Write numeric parameter values with ASCII digits. Do not add text after a tool call. You may reason before a tool call inside the thinking block.
+Use the Qwen XML tool-call format and declared function/parameter names. Include required parameters and use ASCII digits for numeric values. Escape XML special characters in parameter values (for example &amp;, &lt;, &gt;, &quot;). You may return multiple tool_call blocks when appropriate. Do not claim completion in the same response as tool calls. You may reason before tool calls inside the thinking block.
 If a required value is missing or genuinely ambiguous, ask one concise clarification question instead of guessing. If a tool returns an error, understand the error, correct the call or choose another valid route; never repeat an identical failed call unchanged.
 Only call send_invoice when the user explicitly asks to send. The send tool itself requires a confirmed invoice.
 When the user's goal is complete, provide a concise final answer without another tool call. These are local simulated tools only; never claim that a real invoice, message, or external action was created, confirmed, or sent.""".trimIndent())
@@ -462,13 +459,8 @@ When the user's goal is complete, provide a concise final answer without another
         append("""تو موتور برنامه‌ریز یک دستیار حسابداری آزمایشی هستی، نه چت‌بات.
 فقط یک شیء JSON معتبر برگردان؛ هیچ متن یا Markdown بیرون JSON ننویس.
 ابزارهای مجاز: find_customer, find_product, calculate_total, create_invoice, confirm_invoice, send_invoice.
-برای هر درخواست ساخت فاکتور دقیقاً پنج مرحله زیر را به همین ترتیب تولید کن:
-1) find_customer با name مشتری.
-2) find_product با name محصول، quantity و unit_price_toman به عدد صحیح تومان.
-3) calculate_total با quantity و unit_price_toman.
-4) create_invoice با arguments خالی.
-5) confirm_invoice به عنوان آخرین مرحله با expected_customer_name، expected_product_name و expected_total_toman.
-اگر نام مشتری، محصول یا مبلغ مشخص نیست، needs_clarification=true و steps=[] قرار بده و سؤال لازم را در clarification_questions بنویس.
+ترتیب مراحل ثابت نیست. با توجه به اطلاعات موجود و پیش‌نیاز واقعی هر ابزار، هر مسیر معتبر را انتخاب کن. calculate_total اختیاری است؛ create_invoice خودش مبلغ را محاسبه می‌کند. ابزارهای مستقل را می‌توانی در هر ترتیبی انتخاب کنی و در صورت نیاز چند مرحله مستقل را در یک پاسخ قرار بده. پس از دریافت خطای ابزار، علت را بررسی و مسیر یا پارامترها را اصلاح کن.
+اگر اطلاعات لازم واقعاً موجود نیست یا مبهم است، needs_clarification=true و steps=[] قرار بده و سؤال لازم را در clarification_questions بنویس.
 send_invoice را فقط وقتی اضافه کن که کاربر صریحاً درخواست ارسال کرده باشد؛ برای درخواست صرفاً ساخت فاکتور ارسال نکن.
 همه عملیات فقط شبیه‌سازی هستند و هیچ سیستم واقعی یا پیام‌رسانی فراخوانی نمی‌شود.""".trimIndent())
         append("\n<|im_end|>\n<|im_start|>user\n")
