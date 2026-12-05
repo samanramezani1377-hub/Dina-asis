@@ -32,14 +32,15 @@ object AgentPlanParser {
             return AgentPlan("BotPsy tool-call plan", false, emptyList(), steps, modelOutput)
         }
 
-        if (modelOutput.isNotBlank() && !modelOutput.contains('{')) {
-            val thinkStart = modelOutput.indexOf("<think>", ignoreCase = true)
-            val thinkEnd = modelOutput.indexOf("</think>", ignoreCase = true)
-            if (thinkStart >= 0 && thinkEnd < 0) error("Thinking block is incomplete; no action was produced.")
-            val visible = when {
-                thinkEnd >= 0 -> modelOutput.substring(thinkEnd + "</think>".length)
-                else -> modelOutput
-            }.replace(Regex("<\\|(?:im_start|im_end|channel|final)[^>]*>"), "").trim()
+        val thinkStart = modelOutput.indexOf("<think>", ignoreCase = true)
+        val thinkEnd = modelOutput.indexOf("</think>", ignoreCase = true)
+        if (thinkStart >= 0 && thinkEnd < 0) error("Thinking block is incomplete; no action was produced.")
+        val visible = when {
+            thinkEnd >= 0 -> modelOutput.substring(thinkEnd + "</think>".length)
+            else -> modelOutput
+        }.replace(Regex("<\\|(?:im_start|im_end|channel|final)[^>]*>"), "").trim()
+        val jsonCandidate = visible.startsWith("{") || modelOutput.trimStart().startsWith("{")
+        if (modelOutput.isNotBlank() && !jsonCandidate) {
             require(visible.isNotBlank()) { "Model produced neither a tool call nor a final response." }
             val isQuestion = visible.contains('؟') || visible.contains('?')
             return if (isQuestion) {
@@ -49,7 +50,7 @@ object AgentPlanParser {
             }
         }
 
-        val root = JSONObject(extractJson(modelOutput))
+        val root = JSONObject(extractJson(if (visible.startsWith("{")) visible else modelOutput))
         val questions = root.optJSONArray("clarification_questions")?.let { array ->
             (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
         }.orEmpty()
