@@ -466,9 +466,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("context_limit", contextLimit)
             .put("context_input_budget", inputBudget)
             .put("context_compactions", contextCompactions)
+            .put("review_attempts", reviewAttempts)
             .put("chat_template", "qwen3.5_botpsy_thinking")
             .put("grammar_constrained_decoding", false)
-            .put("sampling", JSONObject().put("temperature", 0.3).put("top_k", 20).put("top_p", 0.95).put("min_p", 0.0).put("presence_penalty", 1.5))
+            .put("sampling", JSONObject().put("temperature", 0.2).put("top_k", 40).put("top_p", 0.95).put("min_p", 0.0).put("presence_penalty", 0.0))
             .put("wall_time_ms", System.currentTimeMillis() - started)
         val finalPlan = AgentPlan(
             if (clarification != null) "BotPsy درخواست اطلاعات تکمیلی دارد." else "BotPsy multi-turn tool execution",
