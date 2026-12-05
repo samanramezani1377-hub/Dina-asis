@@ -35,12 +35,11 @@ class SimulatedAccountingToolsTest {
         val blockedSend = tools.execute(PlannedStep("5", "send_invoice", JSONObject()))
         assertFalse(blockedSend.success)
 
-        val confirmed = tools.execute(PlannedStep(
-            "6", "confirm_invoice",
-            JSONObject().put("expected_customer_name", "آقای احمدی")
-                .put("expected_product_name", "سرویس خواب اوونتوس")
-                .put("expected_total_toman", 61_800_000L)
-        ))
+        val confirmed = tools.execute(PlannedStep("6","confirm_invoice",JSONObject()), JSONObject().put("review_stage","PRE_CONFIRMATION").put("decision","APPROVE")
+            .put("execution_consistent",true).put("confirmation_allowed",true)
+            .put("approved_invoice_id",tools.currentInvoiceSnapshot()!!.getString("invoice_id"))
+            .put("approved_customer_name","آقای احمدی").put("approved_product_name","سرویس خواب اوونتوس")
+            .put("approved_quantity","1").put("approved_total_toman","61800000"))
         assertTrue(confirmed.success)
         assertEquals("CONFIRMED_SIMULATED", confirmed.data.getString("status"))
 
@@ -80,9 +79,32 @@ class SimulatedAccountingToolsTest {
         assertTrue(tools.execute(PlannedStep("3", "create_invoice", JSONObject())).success)
 
         // The independent reviewer owns amount validation before this state transition.
-        val result = tools.execute(PlannedStep("4", "confirm_invoice", JSONObject()))
+        val blocked = tools.execute(PlannedStep("4","confirm_invoice",JSONObject()))
+        assertFalse(blocked.success)
+        val permit = JSONObject().put("review_stage","PRE_CONFIRMATION").put("decision","APPROVE")
+            .put("execution_consistent",true).put("confirmation_allowed",true)
+            .put("approved_invoice_id",tools.currentInvoiceSnapshot()!!.getString("invoice_id"))
+            .put("approved_customer_name","آقای احمدی").put("approved_product_name","سرویس خواب اوونتوس")
+            .put("approved_quantity","1").put("approved_total_toman","61800000")
+        val result = tools.execute(PlannedStep("4","confirm_invoice",JSONObject()),permit)
         assertTrue(result.success)
-        assertEquals("CONFIRMED_SIMULATED", result.data.getString("status"))
+        assertEquals("CONFIRMED_SIMULATED",result.data.getString("status"))
+    }
+
+    @Test fun confirmationPermitCannotBeReusedForDifferentInvoiceData() {
+        val tools = SimulatedAccountingTools()
+        tools.execute(PlannedStep("1","find_customer",JSONObject().put("name","آقای احمدی")))
+        tools.execute(PlannedStep("2","find_product",JSONObject().put("name","سرویس خواب اوونتوس")
+            .put("quantity",1).put("unit_price_toman",61_800_000L)))
+        tools.execute(PlannedStep("3","create_invoice",JSONObject()))
+        val inv = tools.currentInvoiceSnapshot()!!
+        val stale = JSONObject().put("review_stage","PRE_CONFIRMATION").put("decision","APPROVE")
+            .put("execution_consistent",true).put("confirmation_allowed",true)
+            .put("approved_invoice_id",inv.getString("invoice_id")).put("approved_customer_name","مشتری دیگر")
+            .put("approved_product_name","سرویس خواب اوونتوس").put("approved_quantity","1")
+            .put("approved_total_toman","61800000")
+        assertFalse(tools.execute(PlannedStep("4","confirm_invoice",JSONObject()),stale).success)
+        assertEquals("DRAFT_SIMULATED",tools.currentInvoiceStatus())
     }
 
     @Test fun blocksInvoiceWithoutMockRecords() {
@@ -115,7 +137,11 @@ class SimulatedAccountingToolsTest {
 
         val draft = tools.execute(PlannedStep("4", "create_invoice", JSONObject()))
         assertTrue(draft.success)
-        val confirmed = tools.execute(PlannedStep("5", "confirm_invoice", JSONObject()))
+        val confirmed = tools.execute(PlannedStep("5","confirm_invoice",JSONObject()), JSONObject().put("review_stage","PRE_CONFIRMATION").put("decision","APPROVE")
+            .put("execution_consistent",true).put("confirmation_allowed",true)
+            .put("approved_invoice_id",tools.currentInvoiceSnapshot()!!.getString("invoice_id"))
+            .put("approved_customer_name","آقای احمدی").put("approved_product_name","سرویس خواب اوونتوس")
+            .put("approved_quantity","1").put("approved_total_toman","61800000"))
         assertTrue(confirmed.summary, confirmed.success)
         assertEquals("CONFIRMED_SIMULATED", tools.currentInvoiceStatus())
     }
