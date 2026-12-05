@@ -11,17 +11,28 @@ object AgentPlanParser {
 
     fun parse(modelOutput: String): AgentPlan {
         val calls = toolCallRegex.findAll(modelOutput).toList()
-        val callStarts = Regex("<tool_call>", RegexOption.IGNORE_CASE).findAll(modelOutput).count()
+        val callStarts = Regex("<tool_call\\b", RegexOption.IGNORE_CASE).findAll(modelOutput).count()
         require(callStarts == calls.size) { "A tool_call block is incomplete; close every tool_call before returning." }
+        if (calls.isEmpty() && Regex("<(function|parameter)\\s*=", RegexOption.IGNORE_CASE).containsMatchIn(modelOutput)) {
+            error("Tool-like output is missing the required <tool_call> envelope.")
+        }
         if (calls.isNotEmpty()) {
             val steps = calls.mapIndexed { index, match ->
                 val body = match.groupValues[1]
                 val functions = functionRegex.findAll(body).toList()
                 require(functions.size == 1) { "Tool call #${index + 1} must contain exactly one function name." }
+                require(Regex("</function>", RegexOption.IGNORE_CASE).containsMatchIn(body)) {
+                    "Tool call #${index + 1} has no closing function tag."
+                }
                 val tool = functions.single().groupValues[1]
                 require(tool in allowedTools) { "Disallowed model tool: $tool" }
                 val args = JSONObject()
-                parameterRegex.findAll(body).forEach { parameter ->
+                val parameterMatches = parameterRegex.findAll(body).toList()
+                val parameterStarts = Regex("<parameter\\s*=", RegexOption.IGNORE_CASE).findAll(body).count()
+                require(parameterStarts == parameterMatches.size) {
+                    "Tool call #${index + 1} contains an incomplete parameter tag."
+                }
+                parameterMatches.forEach { parameter ->
                     val name = parameter.groupValues[1]
                     val value = decodeXmlValue(parameter.groupValues[2].trim())
                     require(!args.has(name)) { "Duplicate parameter $name in $tool." }
