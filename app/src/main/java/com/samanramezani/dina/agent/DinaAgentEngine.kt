@@ -577,6 +577,7 @@ Return exactly one JSON object with fields: decision (APPROVE, REVISE, REJECT), 
                 require(parsed.optString("retry_instruction").isNotBlank()) { "Reviewer omitted retry_instruction." }
             }
             parsed.put("decision", decision)
+                .put("review_stage", reviewStage)
                 .put("review_model", loadedPath?.let { File(it).name } ?: "Unknown GGUF")
                 .put("review_context", "fresh_single_turn_no_conversation_history")
                 .put("review_generation_ms", stats?.generationMs ?: JSONObject.NULL)
@@ -590,11 +591,15 @@ Return exactly one JSON object with fields: decision (APPROVE, REVISE, REJECT), 
             logs.error("بازبینی مستقل نتیجه ناموفق بود؛ نتیجه بدون تأیید نهایی نمی‌ماند.", t)
             JSONObject()
                 .put("decision", "REVIEW_ERROR")
+                .put("review_stage", reviewStage)
                 .put("execution_consistent", false)
                 .put("issues", JSONArray().put(t.message ?: "Reviewer inference or parsing failed"))
                 .put("reason", "Independent final review could not be completed.")
+                .put("retry_instruction", "Re-evaluate the original request and execution evidence; do not claim success until the independent review can be completed.")
                 .put("review_model", loadedPath?.let { File(it).name } ?: "Unknown GGUF")
                 .put("review_context", "fresh_single_turn_no_conversation_history")
+                .put("review_generation_ms", stats?.generationMs ?: JSONObject.NULL)
+                .put("review_output_tokens", stats?.generatedTokens ?: JSONObject.NULL)
                 .put("review_wall_time_ms", System.currentTimeMillis() - started)
                 .put("raw_review_output", raw.toString())
         }
