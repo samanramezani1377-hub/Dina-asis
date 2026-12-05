@@ -16,14 +16,14 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     fun isLoaded() = loaded
     fun loadedModelPath() = loadedPath
 
-    private fun explicitlyRequestsSend(request: String): Boolean {
+    private fun isSendExplicitlyRequested(request: String): Boolean {
         val text = request.lowercase()
         val asks = Regex("(ارسال|بفرست|send|deliver)").containsMatchIn(text)
-        val negated = Regex("(ارسال\\s*نکن|نفرست|عدم\\s*ارسال|do\\s+not\\s+send|don't\\s+send|not\\s+send)").containsMatchIn(text)
+        val negated = Regex("(ارسال\\s*(نکن|نمی|نشود)|نفرست|عدم\\s*ارسال|نمی\\s*خوام.*ارسال|do\\s+not\\s+send|don't\\s+send|not\\s+send)").containsMatchIn(text)
         return asks && !negated
     }
 
-    private fun explicitlyRequestsConfirmation(request: String): Boolean {
+    private fun isConfirmationExplicitlyRequested(request: String): Boolean {
         val text = request.lowercase()
         val asks = Regex("(تأیید|تایید|confirm)").containsMatchIn(text)
         val negated = Regex("(تأیید\\s*نکن|تایید\\s*نکن|تأیید\\s*نمی|تایید\\s*نمی|تأیید\\s*نشود|تایید\\s*نشود|do\\s+not\\s+confirm|don't\\s+confirm)").containsMatchIn(text)
@@ -155,8 +155,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val status = when {
             failed -> "FAILED"
             invoiceRequest && !createdSuccessfully -> "FAILED"
-            explicitlyRequestsConfirmation(request) && !confirmedSuccessfully -> "FAILED"
-            explicitlyRequestsSend(request) && !sentSuccessfully -> "FAILED"
+            isConfirmationExplicitlyRequested(request) && !confirmedSuccessfully -> "FAILED"
+            isSendExplicitlyRequested(request) && !sentSuccessfully -> "FAILED"
             else -> "COMPLETED"
         }
         logs.info("پردازش درخواست پایان یافت؛ status=$status")
