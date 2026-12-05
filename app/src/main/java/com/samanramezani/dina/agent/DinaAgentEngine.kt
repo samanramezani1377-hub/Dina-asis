@@ -352,7 +352,16 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     }
                     else -> {
                         logs.info("اجرای ابزار BotPsy: ${step.tool} | arguments=${step.arguments}")
-                        tools.execute(step).also { result -> if (result.success) attempted[signature] = result }
+                        tools.execute(step).also { result ->
+                            if (result.success && step.tool in setOf("find_customer", "find_product", "calculate_total")) {
+                                attempted.keys.removeAll {
+                                    it.startsWith("create_invoice|") || it.startsWith("confirm_invoice|") || it.startsWith("send_invoice|")
+                                }
+                            }
+                            if (result.success && step.tool in setOf("create_invoice", "confirm_invoice", "send_invoice")) {
+                                attempted[signature] = result
+                            }
+                        }
                     }
                 }
                 executed += JSONObject()
