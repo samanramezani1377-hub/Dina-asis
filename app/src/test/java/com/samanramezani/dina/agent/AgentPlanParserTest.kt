@@ -48,6 +48,12 @@ class AgentPlanParserTest {
         AgentPlanParser.parse("<tool_call><function=transfer_money><parameter=amount>500</parameter></function></tool_call>")
     }
 
+    @Test fun doesNotExposeThinkingAsClarificationWhenOutputIsTruncated() {
+        val plan = AgentPlanParser.parse("<think>Let me inspect the available tools and decide what to call...")
+        assertTrue(plan.needsClarification)
+        assertEquals("مدل نتوانست فراخوانی ابزار معتبری تولید کند؛ پاسخ ناقص بود.", plan.questions.single())
+    }
+
     @Test fun treatsPlainBotPsyTextAsClarification() {
         val plan = AgentPlanParser.parse("لطفاً مبلغ فاکتور را مشخص کنید.")
         assertTrue(plan.needsClarification)
