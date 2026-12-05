@@ -48,6 +48,9 @@ object AgentPlanParser {
             val isQuestion = visible.contains('؟') || visible.contains('?') ||
                 visible.startsWith("لطفاً") || visible.contains("مشخص کنید") || visible.contains("بفرمایید") ||
                 visible.contains("کدام") || visible.contains("چه مقدار")
+            if (thinkEnd < 0 && !isQuestion) {
+                error("BotPsy thinking block ended before its closing token; output is incomplete.")
+            }
             return if (isQuestion) {
                 AgentPlan("Clarification requested by BotPsy", true, listOf(visible), emptyList(), modelOutput)
             } else {
