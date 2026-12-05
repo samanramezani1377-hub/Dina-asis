@@ -346,7 +346,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     }
                     else -> {
                         logs.info("اجرای ابزار BotPsy: ${step.tool} | arguments=${step.arguments}")
-                        tools.execute(step).also { attempted[signature] = it }
+                        tools.execute(step).also { result -> if (result.success) attempted[signature] = result }
                     }
                 }
                 executed += JSONObject()
