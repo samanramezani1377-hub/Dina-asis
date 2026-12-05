@@ -116,7 +116,7 @@ product-name ::= "<parameter=name>\n" text "</parameter>\n"
 product-quantity ::= "<parameter=quantity>\n" number "</parameter>\n"
 product-price ::= "<parameter=unit_price_toman>\n" number "</parameter>\n"
 calculate-total ::= "<function=calculate_total>\n" calculate-parameters "</function>"
-calculate-parameters ::= "" | calc-quantity | calc-price | calc-quantity calc-price | calc-price calc-quantity
+calculate-parameters ::= calc-quantity | calc-price | calc-quantity calc-price | calc-price calc-quantity
 calc-quantity ::= "<parameter=quantity>\n" number "</parameter>\n"
 calc-price ::= "<parameter=unit_price_toman>\n" number "</parameter>\n"
 create-invoice ::= "<function=create_invoice>\n</function>"
