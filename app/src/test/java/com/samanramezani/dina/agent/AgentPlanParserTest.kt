@@ -1,6 +1,8 @@
 package com.samanramezani.dina.agent
 
 import org.json.JSONObject
+import com.woogit.aicore.runtime.android.NativeAssistantMessage
+import com.woogit.aicore.runtime.android.NativeChatToolCall
 import org.junit.Assert.*
 import org.junit.Test
 
