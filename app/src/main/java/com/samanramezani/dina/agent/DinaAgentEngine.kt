@@ -176,8 +176,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val planned = mutableListOf<PlannedStep>()
         val executed = mutableListOf<JSONObject>()
         val tools = SimulatedAccountingTools()
-        val attempted = mutableMapOf<String, ToolResult>()
-        var toolStateVersion = 0
         var inputTokens = 0
         var outputTokens = 0
         var generationMs = 0L
@@ -371,23 +369,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             for (parsedStep in plan.steps.take(1)) {
                 val step = parsedStep.copy(id = (planned.size + 1).toString())
                 planned += step
-                // A failed call is remembered only for the current tool-state version.
-                // Once another tool succeeds, the model may legitimately retry it.
-                val signature = "$toolStateVersion|${step.tool}|${step.arguments}"
-                val result = when {
-                    attempted.containsKey(signature) -> {
-                        val previous = attempted[signature]!!
-                        if (previous.success) previous
-                        else ToolResult(false, "This exact call already failed while tool state was unchanged. Change its arguments or update the required state before retrying.")
-                    }
-                    else -> {
-                        logs.info("اجرای ابزار LFM3: ${step.tool} | arguments=${step.arguments}")
-                        tools.execute(step).also { result ->
-                            attempted[signature] = result
-                            if (result.success) toolStateVersion++
-                        }
-                    }
-                }
+                logs.info("اجرای ابزار LFM3: ${step.tool} | arguments=${step.arguments}")
+                val result = tools.execute(step)
                 executed += JSONObject()
                     .put("step_id", step.id)
                     .put("tool", step.tool)
