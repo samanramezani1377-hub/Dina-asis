@@ -273,9 +273,20 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeSetCacheDirectory(
     if (!path) return JNI_FALSE;
     g_android_cache_directory = path;
     env->ReleaseStringUTFChars(jpath, path);
-    append_native_trace((std::string("NATIVE_KV_CACHE_DIRECTORY configured=") +
-        (g_android_cache_directory.empty() ? "0" : "1")).c_str());
-    return g_android_cache_directory.empty() ? JNI_FALSE : JNI_TRUE;
+
+    // Keep diagnostics beside the persistent cache, outside the evictable app cache.
+    // The pre-opened fd is used by the signal handler without JNI or C++ streams.
+    g_native_marker_file = g_android_cache_directory + "/last-native-event.txt";
+    g_native_trace_file = g_android_cache_directory + "/native-trace.log";
+    if (g_native_fatal_fd >= 0) {
+        close(g_native_fatal_fd);
+        g_native_fatal_fd = -1;
+    }
+    g_native_fatal_fd = open(g_native_trace_file.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
+    install_native_fatal_handlers();
+    append_native_trace((std::string("NATIVE_DIAGNOSTICS_READY directory=") +
+        g_android_cache_directory + " fatalFd=" + (g_native_fatal_fd >= 0 ? "OPEN" : "FAILED")).c_str());
+    return (!g_android_cache_directory.empty() && g_native_fatal_fd >= 0) ? JNI_TRUE : JNI_FALSE;
 }
 
 static void disable_speculative_runtime(const char * reason) {
