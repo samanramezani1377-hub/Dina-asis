@@ -21,7 +21,7 @@ class NativeChatProtocolTest {
     }
 
     @Test fun mapsNativeStructuredAssistantToolCalls() {
-        val raw = """{"role":"assistant","content":"","reasoning_content":"hidden","tool_calls":[{"type":"function","function":{"name":"find_product","arguments":"{\"name\":\"تخت\",\"quantity\":1}"}}]}"""
+        val raw = """{"role":"assistant","content":"","reasoning_content":"hidden","tool_calls":[{"type":"function","function":{"name":"find_product","arguments":"{\"name\":\"تخت\",\"quantity\":1}"},"id":"call-2"}]}"""
         val message = NativeAssistantMessage.fromJson(raw)
         assertEquals("assistant", message.role)
         assertEquals("hidden", message.reasoningContent)
