@@ -1685,13 +1685,39 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
         " decodeMs=" + std::to_string(decode_ms) +
         " decodeTokensPerSec=" + std::to_string(decode_tokens_per_sec) +
         " streamChunkTokens=" + std::to_string(kStreamChunkTokens)).c_str());
+    // Report cache reuse from the actual native restore/retained-prefix decision,
+    // not from the requested prefix lengths supplied by Kotlin.
+    const size_t actual_reused_tokens = cache_reused
+        ? std::min(reuse_prefix, prompt_tokens.size()) : 0;
+    const size_t system_prefix_hit_tokens = std::min(actual_reused_tokens, stable_prefix_count);
+    const size_t continuation_segment_requested_tokens =
+        stable_turn_prefix_count > stable_prefix_count
+            ? stable_turn_prefix_count - stable_prefix_count : 0;
+    const size_t continuation_segment_hit_tokens =
+        actual_reused_tokens > stable_prefix_count
+            ? std::min(actual_reused_tokens - stable_prefix_count,
+                       continuation_segment_requested_tokens) : 0;
+    append_native_trace((std::string("NATIVE_KV_CACHE_INPUT_HIT input=system requestedTokens=") +
+        std::to_string(stable_prefix_count) + " hitTokens=" +
+        std::to_string(system_prefix_hit_tokens) + " missTokens=" +
+        std::to_string(stable_prefix_count - system_prefix_hit_tokens)).c_str());
+    append_native_trace((std::string("NATIVE_KV_CACHE_INPUT_HIT input=continuation requestedTokens=") +
+        std::to_string(continuation_segment_requested_tokens) + " hitTokens=" +
+        std::to_string(continuation_segment_hit_tokens) + " missTokens=" +
+        std::to_string(continuation_segment_requested_tokens - continuation_segment_hit_tokens)).c_str());
+
     jclass stats_listener_class = env->GetObjectClass(listener);
     jmethodID on_generation_stats = stats_listener_class
-        ? env->GetMethodID(stats_listener_class, "onGenerationStats", "(IJJJ)V") : nullptr;
+        ? env->GetMethodID(stats_listener_class, "onGenerationStats", "(IJJJIIIIIIZ)V") : nullptr;
     if (on_generation_stats) {
         const auto prefill_ms = std::chrono::duration_cast<std::chrono::milliseconds>(prefill_finished_at - generation_started_at).count();
         env->CallVoidMethod(listener, on_generation_stats, static_cast<jint>(generated),
-            static_cast<jlong>(generation_ms), static_cast<jlong>(prefill_ms), static_cast<jlong>(decode_ms));
+            static_cast<jlong>(generation_ms), static_cast<jlong>(prefill_ms), static_cast<jlong>(decode_ms),
+            static_cast<jint>(n_prompt), static_cast<jint>(actual_reused_tokens),
+            static_cast<jint>(stable_prefix_count), static_cast<jint>(system_prefix_hit_tokens),
+            static_cast<jint>(continuation_segment_requested_tokens),
+            static_cast<jint>(continuation_segment_hit_tokens),
+            static_cast<jboolean>(actual_reused_tokens > 0 ? JNI_TRUE : JNI_FALSE));
         if (env->ExceptionCheck()) env->ExceptionClear();
     }
     if (stats_listener_class) env->DeleteLocalRef(stats_listener_class);
