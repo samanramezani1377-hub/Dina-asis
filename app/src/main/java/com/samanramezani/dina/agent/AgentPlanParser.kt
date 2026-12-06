@@ -9,10 +9,11 @@ object AgentPlanParser {
     private val functionRegex = Regex("<function\\s*=\\s*([a-zA-Z0-9_]+)\\s*>", RegexOption.IGNORE_CASE)
     private val parameterRegex = Regex("<parameter\\s*=\\s*([a-zA-Z0-9_]+)\\s*>(.*?)</parameter>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
 
-    fun parse(modelOutput: String): AgentPlan {
-        val calls = toolCallRegex.findAll(modelOutput).toList()
+    fun parse(modelOutput: String, maxToolCalls: Int? = null): AgentPlan {
+        val allCalls = toolCallRegex.findAll(modelOutput).toList()
         val callStarts = Regex("<tool_call\\b", RegexOption.IGNORE_CASE).findAll(modelOutput).count()
-        require(callStarts == calls.size) { "A tool_call block is incomplete; close every tool_call before returning." }
+        require(callStarts == allCalls.size) { "A tool_call block is incomplete; close every tool_call before returning." }
+        val calls = if (maxToolCalls == null) allCalls else allCalls.take(maxToolCalls.coerceAtLeast(1))
         if (calls.isEmpty() && Regex("<(function|parameter)\\s*=", RegexOption.IGNORE_CASE).containsMatchIn(modelOutput)) {
             error("Tool-like output is missing the required <tool_call> envelope.")
         }
@@ -58,9 +59,14 @@ object AgentPlanParser {
         val jsonCandidate = jsonStart >= 0 && jsonPrefix.isEmpty()
         if (modelOutput.isNotBlank() && !jsonCandidate) {
             require(visible.isNotBlank()) { "Model produced neither a tool call nor a final response." }
-            val isQuestion = visible.contains('؟') || visible.contains('?') ||
-                visible.startsWith("لطفاً") || visible.contains("مشخص کنید") || visible.contains("بفرمایید") ||
-                visible.contains("کدام") || visible.contains("چه مقدار")
+            // A question mark anywhere is not enough: completed answers often end with
+            // an optional offer. Only a response opening with a direct information request
+            // is considered a blocking clarification.
+            val opening = visible.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+            val isQuestion = Regex(
+                "^(?:آیا\\s+|لطفاً\\s+|لطفا\\s+|برای ادامه\\b|جهت ادامه\\b|کدام\\b|چه مقدار\\b|چه تعداد\\b|چه زمانی\\b|نام .{1,40} چیست|مبلغ .{1,40} چیست|which\\b|what\\b|how much\\b|please\\b)",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(opening)
             if (thinkEnd < 0 && !isQuestion) {
                 error("LFM3 thinking block ended before its closing token; output is incomplete.")
             }
