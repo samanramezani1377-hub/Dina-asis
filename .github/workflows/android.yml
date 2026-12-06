@@ -26,7 +26,7 @@ jobs:
       path: runtime-android/.cxx
       key: dina-native-${{ runner.os }}-${{ hashFiles('runtime-android/src/main/cpp/**', 'runtime-android/build.gradle.kts') }}
    - name: Unit tests
-     run: gradle :app:testDebugUnitTest --stacktrace --console=plain
+     run: gradle :app:testDebugUnitTest :runtime-android:testDebugUnitTest --stacktrace --console=plain
    - name: Android lint
      run: gradle :app:lintDebug --stacktrace --console=plain
    - name: Debug APK
