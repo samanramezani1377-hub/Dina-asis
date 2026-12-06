@@ -320,7 +320,11 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 var review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed, tools)
                 while (review.optString("decision") == "REVIEW_ERROR" && finalReviewAttempts < 3) {
                     finalReviewAttempts++
-                    review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed, tools)
+                    val previousError = review.optJSONArray("issues")?.optString(0)
+                    review = reviewFinalResult(
+                        request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL",
+                        planned, executed, tools, previousFormatError = previousError
+                    )
                 }
                 finalReview = review
                 if (review.optString("decision") == "REVIEW_ERROR") {
@@ -344,7 +348,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                         .put("execution_consistent", consistent)
                         .put("issues", review.optJSONArray("issues") ?: JSONArray())
                         .put("reason", review.optString("reason"))
-                        .put("detailed_analysis", review.optString("detailed_analysis"))
                         .put("evidence_checked", review.optJSONArray("evidence_checked") ?: JSONArray())
                         .put("retry_instruction", review.optString("retry_instruction"))
                         .put("review_attempt", finalReviewAttempts)
@@ -451,55 +454,11 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
      * final execution evidence; no LFM3 conversation/history is passed to this prompt.
      * The currently loaded GGUF is reused because this runtime exposes one native model slot.
      */
-    private fun extractReviewerJson(raw: String): JSONObject {
-        var source = raw.substringBefore("<|im_end|>").trim()
-        // LFM3 may emit a free-form <think> section before the requested JSON.
-        source = Regex("<think\\b[^>]*>.*?</think>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-            .replace(source, " ")
-        source = source.replace(Regex("<\\|(?:startoftext|im_start|im_end|endoftext|channel)\\|>"), " ")
-            .replace(Regex("<\\|[^>]+\\|>"), " ").trim()
-
-        // Scan balanced objects instead of using a greedy regex: braces inside strings/reasoning
-        // must not truncate or corrupt the JSON candidate.
-        var lastError: Throwable? = null
-        for (start in source.indices) {
-            if (source[start] != '{') continue
-            var depth = 0
-            var inString = false
-            var escaped = false
-            for (index in start until source.length) {
-                val ch = source[index]
-                if (inString) {
-                    if (escaped) escaped = false
-                    else if (ch == '\\') escaped = true
-                    else if (ch == '"') inString = false
-                    continue
-                }
-                when (ch) {
-                    '"' -> inString = true
-                    '{' -> depth++
-                    '}' -> {
-                        depth--
-                        if (depth == 0) {
-                            val candidate = source.substring(start, index + 1)
-                            try { return JSONObject(candidate) }
-                            catch (t: Throwable) { lastError = t; break }
-                        }
-                    }
-                }
-            }
-        }
-        val preview = source.take(240).replace("\\n", " ")
-        throw IllegalArgumentException(
-            "Reviewer output did not contain a valid JSON object; chars=${raw.length}; preview=$preview",
-            lastError
-        )
-    }
-
     private suspend fun reviewFinalResult(
         request: String, candidateAnswer: String, executionStatus: String,
         planned: List<PlannedStep>, executed: List<JSONObject>, tools: SimulatedAccountingTools,
-        reviewStage: String = "FINAL_RESULT"
+        reviewStage: String = "FINAL_RESULT",
+        previousFormatError: String? = null
     ): JSONObject {
         val evidence = JSONObject()
             .put("original_user_request", request).put("candidate_final_answer", candidateAnswer)
@@ -508,82 +467,48 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("planned_steps", JSONArray(planned.map { JSONObject().put("id",it.id).put("tool",it.tool).put("arguments",it.arguments) }))
             .put("executed_steps", JSONArray(executed))
             .put("simulation_only", true).put("real_accounting_system_touched", false)
-        val prompt = buildString {
-            append("<|startoftext|><|im_start|>system\n")
-            append("""You are an independent accounting execution reviewer. This is a fresh stateless review. Use ONLY the evidence JSON; do not invent facts or rely on application-generated interpretations of user intent.
-Interpret the original_user_request yourself in its full context and language. Decide what the user asked the agent to do, including whether any action was requested, forbidden, optional, or merely discussed. Do not assume that a tool call proves authorization. Do not assume that an action is required merely because it is available. The model's planned and executed actions are evidence to compare against the original request, not instructions to approve them.
-Check whether the executed actions satisfy the user's actual request without adding unrequested actions. A draft, confirmation, and sending are distinct states; determine which state the user actually requested from the original text, not from fixed application flags or a presumed workflow.
-Never reject an amount merely because it looks high or unusual. Only flag it if it conflicts with the original request, actual tool evidence, arithmetic, currency scale or an explicit trusted reference. Never invent market prices.
-Compare customer, full product/model, quantity, unit price, total, currency, invoice id and status when relevant. Recalculate quantity × unit price. Planned calls are not proof; inspect executed_steps and current_invoice.
-FINAL_RESULT: independently compare the actions and final answer with original_user_request. Check that no requested action was omitted and no unrequested action was performed. Check that simulated actions are never described as real-world completion.
-APPROVE means execution and answer are correct; execution_consistent=true. corrected_final_answer MUST contain the complete user-facing Persian answer even when no correction is needed.
-REVISE is allowed only when execution is correct but only wording needs correction; execution_consistent=true and corrected_final_answer is the complete corrected Persian answer.
-REJECT means concrete evidence mismatch, missing requested action, unsupported claim or action outside the user's authorization; execution_consistent=false and issues lists concrete issues.
-For REJECT, detailed_analysis must explain what user asked, what actual evidence shows, exact mismatch and why it matters. retry_instruction must give actionable steps while preserving correct prior results. Do not request actions the user did not ask for.
-Return exactly one JSON object, no Markdown. Every field is required, in this order:
-decision (APPROVE|REVISE|REJECT), execution_consistent (boolean), confirmation_allowed (boolean), corrected_final_answer (string), issues (array of strings), reason (concise Persian), detailed_analysis (thorough Persian), evidence_checked (array), retry_instruction (actionable Persian), approved_invoice_id (string), approved_customer_name (string), approved_product_name (string), approved_quantity (string), approved_total_toman (string).
-For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.""".trimIndent())
-            append("\n<|im_end|>\n<|im_start|>user\n").append(evidence.toString())
-            append("\n<|im_end|>\n<|im_start|>assistant\n")
-        }
+        val prompt = ReviewerOutputContract.buildPrompt(evidence, previousFormatError)
         val started = System.currentTimeMillis()
         val raw = StringBuilder()
         var stats: NativeGenerationStats? = null
         return try {
             val reviewerSystemPrefixTokens = systemPrefixTokenCount(prompt)
             logs.info("KV cache reviewer؛ persistentSystemPrefixTokens=$reviewerSystemPrefixTokens")
-            NativeLlamaCpp.generate(prompt, 2048, 0.1f, 20, 0.9f, 0.0f,
+            NativeLlamaCpp.generate(prompt, 1024, 0.0f, 1, 1.0f, 0.0f,
                 presencePenalty = 0.0f,
                 cachePrefixTokens = reviewerSystemPrefixTokens,
                 onStats = { stats = it }).collect { raw.append(it) }
             stats?.let { logActualKvCache("Reviewer $reviewStage", it) }
             val text = raw.toString()
-            val parsed = extractReviewerJson(text)
-            val decision = parsed.optString("decision").uppercase()
-            require(decision in setOf("APPROVE","REVISE","REJECT"))
-            require(parsed.has("execution_consistent") && parsed.has("confirmation_allowed"))
-            require(parsed.optJSONArray("issues") != null && parsed.optJSONArray("evidence_checked") != null)
-            require(parsed.optString("reason").isNotBlank() && parsed.optString("detailed_analysis").isNotBlank())
-            require(parsed.optString("retry_instruction").isNotBlank() || decision == "APPROVE")
-            if (decision == "APPROVE") {
-                require(parsed.optBoolean("execution_consistent"))
-            } else if (decision == "REVISE") {
-                require(parsed.optBoolean("execution_consistent"))
-                require(parsed.optString("corrected_final_answer").isNotBlank() && !parsed.optBoolean("confirmation_allowed"))
-            } else {
-                require(!parsed.optBoolean("execution_consistent") && parsed.optJSONArray("issues")!!.length() > 0)
-                require(!parsed.optBoolean("confirmation_allowed"))
-            }
-            if (reviewStage == "FINAL_RESULT") {
-                require(!parsed.optBoolean("confirmation_allowed"))
-                require(listOf("approved_invoice_id","approved_customer_name","approved_product_name","approved_quantity","approved_total_toman")
-                    .all { parsed.optString(it).isEmpty() })
-                if (decision == "APPROVE") require(parsed.optString("corrected_final_answer").isNotBlank())
-            }
-            parsed.put("decision",decision).put("review_stage",reviewStage)
-                .put("review_model",loadedPath?.let { File(it).name } ?: "Unknown GGUF")
-                .put("review_context","fresh_single_turn_no_conversation_history")
-                .put("review_generation_ms",stats?.generationMs ?: JSONObject.NULL)
-                .put("review_output_tokens",stats?.generatedTokens ?: JSONObject.NULL)
-                .put("review_wall_time_ms",System.currentTimeMillis()-started).put("raw_review_output",text)
+            val parsed = ReviewerOutputContract.parseAndValidate(text)
+            val decision = parsed.getString("decision").uppercase()
+            parsed.put("decision", decision).put("review_stage", reviewStage)
+                .put("review_model", loadedPath?.let { File(it).name } ?: "Unknown GGUF")
+                .put("review_context", "fresh_single_turn_no_conversation_history")
+                .put("review_generation_ms", stats?.generationMs ?: JSONObject.NULL)
+                .put("review_output_tokens", stats?.generatedTokens ?: JSONObject.NULL)
+                .put("review_wall_time_ms", System.currentTimeMillis() - started)
+                .put("raw_review_output", text)
             logs.info("بازبینی مستقل پایان یافت؛ decision=$decision | stage=$reviewStage | زمان=" + (System.currentTimeMillis()-started) + "ms")
             parsed
         } catch (t: Throwable) {
-            logs.error("بازبینی مستقل نتیجه ناموفق بود؛ نتیجه بدون تأیید نهایی نمی‌ماند.",t)
-            JSONObject().put("decision","REVIEW_ERROR").put("review_stage",reviewStage)
-                .put("execution_consistent",false).put("confirmation_allowed",false).put("corrected_final_answer","")
-                .put("issues",JSONArray().put(t.message ?: "Reviewer inference or parsing failed"))
-                .put("reason","بازبینی مستقل به دلیل خطای فنی کامل نشد.")
-                .put("detailed_analysis","خروجی ساختاریافته بازبین تولید یا اعتبارسنجی نشد. این خطا مغایرت قطعی عملیات را ثابت نمی‌کند، اما تا تکمیل بازبینی اعلام موفقیت یا تأیید عملیات مجاز نیست.")
-                .put("evidence_checked",JSONArray().put("ورودی بازبین").put("خروجی خام بازبین"))
-                .put("retry_instruction","بازبینی را دوباره اجرا کن؛ اگر خطا تکرار شد عملیات حساس را اجرا نکن و خطای فنی را گزارش بده.")
-                .put("approved_invoice_id","").put("approved_customer_name","").put("approved_product_name","")
-                .put("approved_quantity","").put("approved_total_toman","")
-                .put("review_model",loadedPath?.let { File(it).name } ?: "Unknown GGUF")
-                .put("review_context","fresh_single_turn_no_conversation_history")
-                .put("review_generation_ms",stats?.generationMs ?: JSONObject.NULL)
-                .put("review_output_tokens",stats?.generatedTokens ?: JSONObject.NULL)
-                .put("review_wall_time_ms",System.currentTimeMillis()-started).put("raw_review_output",raw.toString())
+            val errorMessage = t.message ?: "Reviewer inference or JSON validation failed"
+            logs.error("بازبینی مستقل نتیجه ناموفق بود؛ نتیجه بدون تأیید نهایی نمی‌ماند.", t)
+            JSONObject()
+                .put("decision", "REVIEW_ERROR")
+                .put("review_stage", reviewStage)
+                .put("execution_consistent", false)
+                .put("corrected_final_answer", "")
+                .put("issues", JSONArray().put(errorMessage))
+                .put("reason", "بازبینی مستقل به دلیل خطای تولید یا اعتبارسنجی JSON کامل نشد.")
+                .put("evidence_checked", JSONArray().put("ورودی بازبین").put("خروجی خام بازبین"))
+                .put("retry_instruction", "خطای قالب خروجی را اصلاح کن و دوباره شواهد را بررسی کن.")
+                .put("review_model", loadedPath?.let { File(it).name } ?: "Unknown GGUF")
+                .put("review_context", "fresh_single_turn_no_conversation_history")
+                .put("review_generation_ms", stats?.generationMs ?: JSONObject.NULL)
+                .put("review_output_tokens", stats?.generatedTokens ?: JSONObject.NULL)
+                .put("review_wall_time_ms", System.currentTimeMillis() - started)
+                .put("raw_review_output", raw.toString())
         }
     }
 
