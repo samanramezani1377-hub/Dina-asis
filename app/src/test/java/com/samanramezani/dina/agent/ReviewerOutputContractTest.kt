@@ -49,10 +49,24 @@ class ReviewerOutputContractTest {
         }
     }
 
-    @Test fun rejectsProseBeforeOrAfterJson() {
+    @Test fun rejectsProseBeforeJson() {
         try {
             ReviewerOutputContract.parseAndValidate("Here is the result: " + valid())
             fail("Expected surrounding prose to be rejected")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("outside"))
+        }
+    }
+
+    @Test fun acceptsObservedLfm3ClosingProtocolEnvelope() {
+        val raw = valid() + "</|channel|>final</answer>"
+        assertEquals("APPROVE", ReviewerOutputContract.parseAndValidate(raw).getString("decision"))
+    }
+
+    @Test fun rejectsNaturalLanguageAfterJson() {
+        try {
+            ReviewerOutputContract.parseAndValidate(valid() + "\nThe answer is approved.")
+            fail("Natural-language commentary after JSON must be rejected")
         } catch (e: IllegalArgumentException) {
             assertTrue(e.message!!.contains("outside"))
         }
