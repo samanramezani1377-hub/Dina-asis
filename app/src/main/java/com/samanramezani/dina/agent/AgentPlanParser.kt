@@ -1,6 +1,7 @@
 package com.samanramezani.dina.agent
 
 import org.json.JSONObject
+import com.woogit.aicore.runtime.android.NativeAssistantMessage
 
 /** Parses LFM3 XML tool calls or a normal final/clarification response. */
 object AgentPlanParser {
@@ -8,6 +9,41 @@ object AgentPlanParser {
     private val toolCallRegex = Regex("<tool_call>(.*?)</tool_call>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
     private val functionRegex = Regex("<function\\s*=\\s*([a-zA-Z0-9_]+)\\s*>", RegexOption.IGNORE_CASE)
     private val parameterRegex = Regex("<parameter\\s*=\\s*([a-zA-Z0-9_]+)\\s*>(.*?)</parameter>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+
+    /**
+     * Production LFM3 path: consumes the structured message emitted by llama.cpp.
+     * No ChatML, thinking, or XML transport markers are interpreted in Kotlin.
+     */
+    fun parse(message: NativeAssistantMessage, maxToolCalls: Int? = null): AgentPlan {
+        require(message.role == "assistant") { "Native chat parser returned a non-assistant message." }
+        if (message.toolCalls.isNotEmpty()) {
+            val selected = if (maxToolCalls == null) message.toolCalls else message.toolCalls.take(maxToolCalls.coerceAtLeast(1))
+            val steps = selected.mapIndexed { index, call ->
+                require(call.name in allowedTools) { "Disallowed model tool: ${call.name}" }
+                val args = try {
+                    JSONObject(call.arguments)
+                } catch (t: Throwable) {
+                    throw IllegalArgumentException("Native tool arguments for ${call.name} are not valid JSON: ${t.message}", t)
+                }
+                val step = PlannedStep((index + 1).toString(), call.name, args)
+                AgentToolRegistry.validate(step)?.let { error(it) }
+                step
+            }
+            return AgentPlan("LFM3 native tool-call plan", false, emptyList(), steps, message.content)
+        }
+
+        val visible = message.content.trim()
+        if (visible.startsWith("<clarification>", ignoreCase = true) &&
+            visible.endsWith("</clarification>", ignoreCase = true)) {
+            val question = visible.substringAfter(">", "").substringBeforeLast("</clarification>").trim()
+            require(question.isNotBlank()) { "Clarification content is empty." }
+            return AgentPlan("Clarification requested by LFM3", true, listOf(question), emptyList(), message.content)
+        }
+        require(visible.isNotBlank()) {
+            "Native assistant message contains neither a tool call, clarification, nor final content."
+        }
+        return AgentPlan("LFM3 native final response", false, emptyList(), emptyList(), message.content, visible)
+    }
 
     fun parse(modelOutput: String, maxToolCalls: Int? = null): AgentPlan {
         val allCalls = toolCallRegex.findAll(modelOutput).toList()
