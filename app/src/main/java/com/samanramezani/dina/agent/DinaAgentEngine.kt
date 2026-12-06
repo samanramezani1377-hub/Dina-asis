@@ -194,6 +194,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val contextLimit = runCatching { NativeLlamaCpp.contextLength() }.getOrDefault(8192).coerceAtLeast(4096)
         val inputBudget = (contextLimit - 2200).coerceAtLeast(2048)
         val maxTurns = 16
+        var turn = 0
 
         fun toolResponse(result: ToolResult, tool: String): String {
             val payload = JSONObject()
@@ -249,8 +250,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             return prompt
         }
 
-        for (turn in 1..maxTurns) {
-            if (completed || clarification != null || failed) break
+        while (turn < maxTurns && !completed && clarification == null && !failed) {
+            turn++
             val conversation = compactContextIfNeeded()
             val promptTokens = runCatching { NativeLlamaCpp.countTokens(conversation) }.getOrDefault(0).coerceAtLeast(0)
             val maxOutputTokens = (contextLimit - promptTokens - 256).coerceAtLeast(256).coerceAtMost(1536)
