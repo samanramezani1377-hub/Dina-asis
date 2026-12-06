@@ -63,32 +63,32 @@ class AgentPlanParserTest {
         AgentPlanParser.parse("<think>Let me inspect the available tools and decide what to call...")
     }
 
-    @Test(expected = IllegalStateException::class)
-    fun rejectsTruncatedThinkingWithoutThePromptPrefix() {
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsUntaggedPlainTextWithoutThePromptPrefix() {
         AgentPlanParser.parse("The model is still reasoning but did not close its thinking block")
     }
 
-    @Test fun treatsPlainLFM3TextAsClarification() {
-        val plan = AgentPlanParser.parse("لطفاً مبلغ فاکتور را مشخص کنید.")
+    @Test fun parsesExplicitLFM3ClarificationTag() {
+        val plan = AgentPlanParser.parse("<clarification>لطفاً مبلغ فاکتور را مشخص کنید.</clarification>")
         assertTrue(plan.needsClarification)
         assertTrue(plan.questions.single().contains("مبلغ"))
         assertTrue(plan.steps.isEmpty())
     }
 
-    @Test fun parsesAPlainFinalAnswerAfterThinking() {
-        val plan = AgentPlanParser.parse("reasoning</think>\n\nفاکتور آزمایشی آماده شد.")
+    @Test fun parsesExplicitFinalAnswerAfterThinking() {
+        val plan = AgentPlanParser.parse("reasoning</think>\n\n<final_answer>فاکتور آزمایشی آماده شد.</final_answer>")
         assertFalse(plan.needsClarification)
         assertEquals("فاکتور آزمایشی آماده شد.", plan.finalAnswer)
     }
 
     @Test fun optionalFollowUpQuestionDoesNotTurnACompletedAnswerIntoClarification() {
-        val plan = AgentPlanParser.parse("reasoning</think>\n\nفاکتور آزمایشی با مبلغ ۶۱٬۸۰۰٬۰۰۰ تومان آماده شد.\nآیا می‌خواهید آن را تأیید کنم؟")
+        val plan = AgentPlanParser.parse("reasoning</think>\n\n<final_answer>فاکتور آزمایشی با مبلغ ۶۱٬۸۰۰٬۰۰۰ تومان آماده شد.\nآیا می‌خواهید آن را تأیید کنم؟</final_answer>")
         assertFalse(plan.needsClarification)
         assertTrue(plan.finalAnswer!!.contains("آیا می‌خواهید"))
     }
 
     @Test fun directMissingInformationQuestionRemainsClarification() {
-        val plan = AgentPlanParser.parse("reasoning</think>\n\nنام مشتری چیست؟")
+        val plan = AgentPlanParser.parse("reasoning</think>\n\n<clarification>نام مشتری چیست؟</clarification>")
         assertTrue(plan.needsClarification)
         assertEquals("نام مشتری چیست؟", plan.questions.single())
     }

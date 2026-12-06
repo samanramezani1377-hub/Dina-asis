@@ -1,5 +1,6 @@
 package com.samanramezani.dina.agent
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -77,7 +78,9 @@ class ReviewerOutputContractTest {
     }
 
     @Test fun rejectsRejectWithoutConcreteIssue() {
-        val broken = valid("REJECT").replace("\"issues\":[\"مبلغ فاکتور با مبلغ صریح درخواست متفاوت است.\"", "\"issues\":[]")
+        val broken = JSONObject(valid("REJECT"))
+            .put("issues", JSONArray())
+            .toString()
         try {
             ReviewerOutputContract.parseAndValidate(broken)
             fail("REJECT without issues must be rejected")
