@@ -467,8 +467,11 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     step.tool == "send_invoice" && !explicitlyRequestsSend ->
                         ToolResult(false, "Sending is not permitted because the user did not explicitly request sending.")
                     else -> {
+                        val invoiceBeforeTool = if (step.tool == "confirm_invoice" || step.tool == "send_invoice") tools.currentInvoiceSnapshot() else null
+                        logs.info("STAGE_BEGIN tool=${step.tool} step=${step.id} invoiceId=${invoiceBeforeTool?.optString("invoice_id")} invoiceStatus=${invoiceBeforeTool?.optString("status")} reviewerDecision=${confirmationApproval?.optString("decision")}")
                         logs.info("اجرای ابزار LFM3: ${step.tool} | arguments=${step.arguments}")
                         tools.execute(step, confirmationApproval).also { result ->
+                            logs.info("STAGE_END tool=${step.tool} step=${step.id} success=${result.success} summary=${result.summary}")
                             attempted[signature] = result
                             if (result.success) toolStateVersion++
                         }
@@ -658,6 +661,7 @@ For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.
             append("\n<|im_end|>\n<|im_start|>assistant\n")
         }
         val started = System.currentTimeMillis()
+        logs.info("STAGE_BEGIN reviewer stage=$reviewStage promptChars=${prompt.length} maxTokens=2048")
         val raw = StringBuilder()
         var stats: NativeGenerationStats? = null
         var grammarFallback = false
@@ -682,7 +686,10 @@ For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.
             }
             stats?.let { logActualKvCache("Reviewer $reviewStage", it) }
             val text = raw.toString()
+            logs.info("STAGE_END reviewer_generation stage=$reviewStage chars=${text.length} elapsedMs=${System.currentTimeMillis()-started}")
+            logs.info("STAGE_BEGIN reviewer_json_parse stage=$reviewStage")
             val parsed = extractReviewerJson(text)
+            logs.info("STAGE_END reviewer_json_parse stage=$reviewStage decision=${parsed.optString("decision")}")
             val decision = parsed.optString("decision").uppercase()
             require(decision in setOf("APPROVE","REVISE","REJECT"))
             require(parsed.has("execution_consistent") && parsed.has("confirmation_allowed"))
@@ -720,6 +727,7 @@ For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.
             logs.info("بازبینی مستقل پایان یافت؛ decision=$decision | stage=$reviewStage | زمان=" + (System.currentTimeMillis()-started) + "ms")
             parsed
         } catch (t: Throwable) {
+            logs.error("STAGE_FAILED reviewer stage=$reviewStage elapsedMs=${System.currentTimeMillis()-started}",t)
             logs.error("بازبینی مستقل نتیجه ناموفق بود؛ نتیجه بدون تأیید نهایی نمی‌ماند.",t)
             JSONObject().put("decision","REVIEW_ERROR").put("review_stage",reviewStage)
                 .put("execution_consistent",false).put("confirmation_allowed",false).put("corrected_final_answer","")
