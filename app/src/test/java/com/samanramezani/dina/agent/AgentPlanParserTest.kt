@@ -66,7 +66,20 @@ class AgentPlanParserTest {
     }
 
     @Test
-    fun parsesUntaggedPlainTextAsFinalAnswer() {
+        @Test
+    fun parsesNativeFinalContentWithReasoningAlreadySeparated() {
+        val message = NativeAssistantMessage(
+            role = "assistant",
+            content = "فاکتور آزمایشی آماده شد.",
+            reasoningContent = "internal reasoning",
+            toolCalls = emptyList()
+        )
+        val plan = AgentPlanParser.parse(message)
+        assertEquals("فاکتور آزمایشی آماده شد.", plan.finalAnswer)
+        assertTrue(plan.steps.isEmpty())
+    }
+
+fun parsesUntaggedPlainTextAsFinalAnswer() {
         val plan = AgentPlanParser.parse("The model returned a normal plain-text answer.")
         assertFalse(plan.needsClarification)
         assertEquals("The model returned a normal plain-text answer.", plan.finalAnswer)
