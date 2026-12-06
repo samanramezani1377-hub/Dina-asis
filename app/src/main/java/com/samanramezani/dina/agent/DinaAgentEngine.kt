@@ -303,7 +303,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 parseFailures++
                 val parseError = t.message ?: "parse failed"
                 logs.error("llama.cpp نتوانست پیام LFM3 نوبت $turn را طبق قالب GGUF تجزیه کند؛ فرصت اصلاح=$parseFailures", t)
-                rawTurns.append("\\n\\n--- LFM3 TURN ").append(turn).append(" ---\\n")
+                rawTurns.append("\n\n--- LFM3 TURN ").append(turn).append(" ---\n")
                     .append(JSONObject().put("native_parse_error", parseError).toString())
                 if (parseError == previousNativeParseError || parseFailures >= 2) {
                     failed = true
