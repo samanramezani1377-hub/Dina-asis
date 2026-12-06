@@ -535,10 +535,9 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         return if (isLfm3) buildLfm3Prompt(request) else buildLegacyJsonPrompt(request)
     }
 
-    /** Build the official LFM3 system/tools/user prefix with thinking enabled by the assistant prefix. */
     /** System instructions are plain content; the active GGUF template owns all message markers. */
     private fun buildLfm3SystemPrompt() = buildString {
-        append("""You are Dina, a local accounting task agent. Use only the functions defined above.
+        append("""You are Dina, a local accounting task agent. Use only the function tools supplied with this conversation.
 Reason carefully about the full request, preserve entities and numeric magnitudes, inspect tool results, and verify the next action. Re-evaluate the original request after every tool result. Keep internal deliberation minimal: do not narrate the plan, restate tool definitions, or debate alternatives that do not change the next action. Before a tool call, use at most one brief sentence of reasoning; then emit the single required tool_call immediately. After a successful tool result, state only the new fact needed to choose the next action. For a clearly singular purchase, quantity is 1 unless the user states otherwise.
 Do not produce progress narration before a tool call. Keep thinking concise, and keep tool calls, clarification questions, and final answers concise without skipping necessary checks.
 Workflows are not fixed: choose any valid sequence that achieves the request. You may use a different correct route, omit unnecessary steps, or perform independent lookups in either order. Do not call a tool merely to follow a memorized sequence.
