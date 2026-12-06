@@ -59,9 +59,6 @@ object AgentPlanParser {
         val jsonCandidate = jsonStart >= 0 && jsonPrefix.isEmpty()
         if (modelOutput.isNotBlank() && !jsonCandidate) {
             require(visible.isNotBlank()) { "Model produced neither a tool call nor a final response." }
-            if (thinkEnd < 0) {
-                error("LFM3 thinking block ended before its closing token; output is incomplete.")
-            }
             val clarificationMatch = Regex(
                 "<clarification\\s*>(.*?)</clarification>",
                 setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
