@@ -536,8 +536,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     }
 
     /** Build the official LFM3 system/tools/user prefix with thinking enabled by the assistant prefix. */
-    private fun buildLfm3Prompt(request: String) = buildString {
-        append("<|startoftext|><|im_start|>system\n")
+    /** System instructions are plain content; the active GGUF template owns all message markers. */
+    private fun buildLfm3SystemPrompt() = buildString {
         append("# Tools\n\nYou have access to the following functions:\n\n<tools>\n")
         append(AgentToolRegistry.promptToolsJsonLfm3())
         append("\n</tools>\n\n")
@@ -553,12 +553,17 @@ Never invent values, tool results, records, or completed actions.
 Use the LFM3 XML tool-call format and declared function/parameter names. Include required parameters and use ASCII digits for numeric values. Escape XML special characters in parameter values (for example &amp;, &lt;, &gt;, &quot;). Return only the next tool_call in this response; do not include additional unexecuted calls. Do not claim completion in the same response as a tool call. You may reason before the tool call inside the thinking block.
 If a required value is missing or genuinely ambiguous, ask one concise clarification question instead of guessing. If a tool returns an error, understand the error, correct the call or choose another valid route; never repeat an identical failed call unchanged.
 Only call confirm_invoice when your interpretation of the complete original request is that the user asks for confirmation; creating a draft does not imply confirmation. Only call send_invoice when your interpretation of the complete original request is that the user asks to send. The send tool itself requires a confirmed invoice.
-When you need information from the user, after closing </think> return exactly one <clarification>...</clarification> block containing the question. This is the only task-specific marker needed for clarification. When the task is complete, close </think> and write the complete user-facing answer as ordinary assistant message text; do not wrap a normal final answer in a custom tag.
+When you need information from the user, after closing the thinking block return exactly one <clarification>...</clarification> block containing the question. This is the only task-specific marker needed for clarification. When the task is complete, close the thinking block and write the complete user-facing answer as ordinary assistant message text; do not wrap a normal final answer in a custom tag.
 When the user's goal is complete, provide a concise final answer without another tool call. Write fluent, natural Persian; avoid malformed wording, unnecessary parenthetical translations, and repeated statements. State clearly whether the result is a draft, confirmed, or sent. These are local simulated tools only; never claim that a real invoice, message, or external action was created, confirmed, or sent.""".trimIndent())
-        append("\n<|im_end|>\n<|im_start|>user\n")
-        append(request.trim())
-        append("\n<|im_end|>\n")
     }
+
+    private fun buildLfm3Prompt(request: String): String = NativeLlamaCpp.formatChat(
+        listOf(
+            NativeChatMessage(role = "system", content = buildLfm3SystemPrompt()),
+            NativeChatMessage(role = "user", content = request.trim())
+        ),
+        addAssistant = true
+    )
 
     private fun buildLegacyJsonPrompt(request: String) = buildString {
         append("<|im_start|>system\n")
