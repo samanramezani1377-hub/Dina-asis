@@ -9,7 +9,9 @@ import org.json.JSONObject
  */
 internal object ReviewerOutputContract {
     private val thinkBlock = Regex("<think\\b[^>]*>.*?</think>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val protocolTokens = Regex("<\\|(?:startoftext|im_start|im_end|endoftext|channel|meta_sep|meta_start)[^>]*>(?:assistant|user|system|tool|analysis|final)?", RegexOption.IGNORE_CASE)
+    // Ignore only known ChatML/LFM3 transport wrappers outside the JSON payload.
+    // Arbitrary natural-language commentary remains a contract violation.
+    private val protocolEnvelope = Regex("""(?:<\\|(?:startoftext|im_start|im_end|endoftext|channel|meta_sep|meta_start)\\|>|</\\|(?:startoftext|im_start|im_end|endoftext|channel|meta_sep|meta_start)\\|>)(?:assistant|user|system|tool|analysis|final)?|</answer>""", RegexOption.IGNORE_CASE)
     private val allowedDecisions = setOf("APPROVE", "REVISE", "REJECT")
 
     fun buildPrompt(evidence: JSONObject, previousFormatError: String? = null): String = buildString {
@@ -48,13 +50,13 @@ All seven keys are required. Keep reason concise. evidence_checked should list o
     }
 
     /**
-     * Accepts an optional closed think block and ChatML wrappers, but requires exactly
-     * one JSON object and no prose before or after it. Never truncates at the first im_end.
+     * Accepts an optional closed think block and known ChatML/LFM3 transport wrappers.
+     * Requires exactly one JSON object; arbitrary prose before or after it is rejected.
+     * Never truncates at the first im_end.
      */
     fun parseAndValidate(raw: String): JSONObject {
         require(raw.isNotBlank()) { "Reviewer output is empty." }
-        var source = thinkBlock.replace(raw, " ")
-        source = protocolTokens.replace(source, " ").trim()
+        val source = thinkBlock.replace(raw, " ").trim()
         require(!source.contains("<think", ignoreCase = true)) {
             "Reviewer thinking block is unclosed; output may be truncated."
         }
@@ -99,7 +101,10 @@ All seven keys are required. Keep reason concise. evidence_checked should list o
         val candidate = objects.single()
         val objectStart = source.indexOf(candidate)
         val outside = (source.substring(0, objectStart) + source.substring(objectStart + candidate.length)).trim()
-        require(outside.isEmpty()) { "Reviewer returned text outside the JSON object." }
+        val unexplainedOutside = protocolEnvelope.replace(outside, "").trim()
+        require(unexplainedOutside.isEmpty()) {
+            "Reviewer returned text outside the JSON object (after removing known protocol wrappers)."
+        }
 
         val parsed = try {
             JSONObject(candidate)
