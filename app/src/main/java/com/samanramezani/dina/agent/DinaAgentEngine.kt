@@ -303,7 +303,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 basePrompt + history.joinToString(""), conversation
             )
             inputTokens += promptTokens
-            logs.info("LFM3 نوبت $turn/$maxTurns؛ input=$promptTokens | KV system=$systemPrefixTokens | KV continuation=$continuationPrefixTokens | سقف ورودی=$inputBudget | سقف خروجی=$maxOutputTokens | grammar=off | presence_penalty=0.0")
+            logs.info("LFM3 نوبت $turn/$maxTurns؛ input=$promptTokens | KV system=$systemPrefixTokens | KV continuation=$continuationPrefixTokens | سقف ورودی=$inputBudget | سقف خروجی=$maxOutputTokens | presence_penalty=0.0")
             val turnOutput = StringBuilder()
             var turnStats: NativeGenerationStats? = null
             try {
@@ -314,7 +314,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     topK = 50,
                     topP = 0.95f,
                     minP = 0.0f,
-                    grammar = null,
                     presencePenalty = 0.0f,
                     cachePrefixTokens = systemPrefixTokens,
                     continuationPrefixTokens = continuationPrefixTokens,
@@ -524,11 +523,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("final_review_attempts", finalReviewAttempts)
             .put("pre_confirmation_review_attempts", preConfirmationReviewAttempts)
             .put("chat_template", "lfm3_chatml_xml_thinking")
-            .put("tool_generation_grammar_constrained_decoding", false)
-            .put("review_generation_grammar_constrained_decoding",
-                finalReview?.optBoolean("review_grammar_constrained_decoding", true) ?: true)
-            .put("review_generation_grammar_fallback",
-                finalReview?.optBoolean("review_grammar_fallback", false) ?: false)
             .put("sampling", JSONObject().put("temperature", 0.1).put("top_k", 50).put("top_p", 0.95).put("min_p", 0.0).put("presence_penalty", 0.0))
             .put("wall_time_ms", System.currentTimeMillis() - started)
         val finalPlan = AgentPlan(
