@@ -107,6 +107,27 @@ class SimulatedAccountingToolsTest {
         assertEquals("DRAFT_SIMULATED",tools.currentInvoiceStatus())
     }
 
+    @Test fun productCanBeSelectedBeforeItsPriceIsKnown() {
+        val tools = SimulatedAccountingTools()
+        val selected = tools.execute(PlannedStep(
+            "1", "find_product", JSONObject().put("name", "محصولی با قیمت نامشخص")
+        ))
+        assertTrue(selected.summary, selected.success)
+        assertFalse(selected.data.has("unit_price_toman"))
+
+        val blockedDraft = tools.execute(PlannedStep("2", "create_invoice", JSONObject()))
+        assertFalse(blockedDraft.success)
+
+        val priced = tools.execute(PlannedStep(
+            "3", "find_product", JSONObject().put("name", "محصولی با قیمت نامشخص")
+                .put("unit_price_toman", 125_000L)
+        ))
+        assertTrue(priced.success)
+        val draft = tools.execute(PlannedStep("4", "create_invoice", JSONObject()))
+        assertTrue(draft.summary, draft.success)
+        assertEquals(125_000L, draft.data.getLong("total_toman"))
+    }
+
     @Test fun blocksInvoiceWithoutMockRecords() {
         assertFalse(
             SimulatedAccountingTools().execute(
