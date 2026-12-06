@@ -282,7 +282,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             }
 
             val raw = turnOutput.toString()
-            rawTurns.append("\n\n--- LFM3 TURN ").append(turn).append(" ---\n").append(raw)
             turnStats?.let {
                 outputTokens += it.generatedTokens
                 generationMs += it.generationMs
@@ -302,12 +301,24 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             } catch (t: Throwable) {
                 parseFailures++
                 logs.error("llama.cpp نتوانست پیام LFM3 نوبت $turn را طبق قالب GGUF تجزیه کند؛ فرصت اصلاح=$parseFailures", t)
+                rawTurns.append("\n\n--- LFM3 TURN ").append(turn).append(" ---\n")
+                    .append(JSONObject().put("native_parse_error", t.message ?: "parse failed").toString())
                 history += NativeChatMessage(role = "assistant", content = "The previous assistant response could not be parsed.")
                 val feedback = ToolResult(false,
                     "Native chat parser error: ${t.message ?: "invalid assistant message"}. Return one valid tool call or a concise clarification/final answer.")
                 history += toolResponse(feedback, "validation")
                 continue
             }
+            val safeToolCalls = JSONArray().apply {
+                parsedMessage.toolCalls.forEach { call ->
+                    put(JSONObject().put("name", call.name).put("arguments", call.arguments).put("id", call.id ?: JSONObject.NULL))
+                }
+            }
+            rawTurns.append("\n\n--- LFM3 TURN ").append(turn).append(" ---\n")
+                .append(JSONObject().put("role", parsedMessage.role)
+                    .put("content", parsedMessage.content)
+                    .put("tool_calls", safeToolCalls).toString())
+
             val plan = try {
                 AgentPlanParser.parse(parsedMessage, maxToolCalls = 1)
             } catch (t: Throwable) {
@@ -490,6 +501,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val started = System.currentTimeMillis()
         val raw = StringBuilder()
         var stats: NativeGenerationStats? = null
+        var reviewerParsedContent = ""
         return try {
             val reviewerSystemPrefixTokens = systemPrefixTokenCount(prompt)
             logs.info("KV cache reviewer؛ persistentSystemPrefixTokens=$reviewerSystemPrefixTokens")
@@ -500,6 +512,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             stats?.let { logActualKvCache("Reviewer $reviewStage", it) }
             val text = raw.toString()
             val parsedMessage = NativeLlamaCpp.parseAssistantOutput(text)
+            reviewerParsedContent = parsedMessage.content
             require(parsedMessage.toolCalls.isEmpty()) { "Reviewer must return JSON content, not a tool call." }
             val parsed = ReviewerOutputContract.parseAndValidate(parsedMessage.content)
             val decision = parsed.getString("decision").uppercase()
@@ -509,7 +522,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 .put("review_generation_ms", stats?.generationMs ?: JSONObject.NULL)
                 .put("review_output_tokens", stats?.generatedTokens ?: JSONObject.NULL)
                 .put("review_wall_time_ms", System.currentTimeMillis() - started)
-                .put("raw_review_output", text)
+                .put("raw_review_output", reviewerParsedContent)
             logs.info("بازبینی مستقل پایان یافت؛ decision=$decision | stage=$reviewStage | زمان=" + (System.currentTimeMillis()-started) + "ms")
             parsed
         } catch (t: Throwable) {
@@ -522,7 +535,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 .put("corrected_final_answer", "")
                 .put("issues", JSONArray().put(errorMessage))
                 .put("reason", "بازبینی مستقل به دلیل خطای تولید یا اعتبارسنجی JSON کامل نشد.")
-                .put("evidence_checked", JSONArray().put("ورودی بازبین").put("خروجی خام بازبین"))
+                .put("evidence_checked", JSONArray().put("ورودی بازبین").put("محتوای استخراج‌شده بازبین"))
                 .put("retry_instruction", "خطای قالب خروجی را اصلاح کن و دوباره شواهد را بررسی کن.")
                 .put("review_model", loadedPath?.let { File(it).name } ?: "Unknown GGUF")
                 .put("review_context", "fresh_single_turn_no_conversation_history")
