@@ -13,12 +13,12 @@ class SimulatedAccountingTools {
     fun currentInvoiceStatus(): String? = invoice?.optString("status")?.takeIf { it.isNotBlank() }
     fun currentInvoiceSnapshot(): JSONObject? = invoice?.let { JSONObject(it.toString()) }
 
-    fun execute(step: PlannedStep, confirmationApproval: JSONObject? = null): ToolResult = when (step.tool) {
+    fun execute(step: PlannedStep): ToolResult = when (step.tool) {
         "find_customer" -> findCustomer(step.arguments)
         "find_product" -> findProduct(step.arguments)
         "calculate_total" -> calculateTotal(step.arguments)
         "create_invoice" -> createInvoice()
-        "confirm_invoice" -> confirmInvoice(confirmationApproval)
+        "confirm_invoice" -> confirmInvoice()
         "send_invoice" -> simulateSend(step.arguments)
         else -> ToolResult(false, "ابزار ناشناخته")
     }
@@ -103,21 +103,8 @@ class SimulatedAccountingTools {
         return ToolResult(true, "پیش‌نویس فاکتور آزمایشی ساخته شد؛ مبلغ $total تومان", invoice!!)
     }
 
-    private fun confirmInvoice(approval: JSONObject?): ToolResult {
+    private fun confirmInvoice(): ToolResult {
         val inv = invoice ?: return ToolResult(false, "پیش‌نویس فاکتور برای تأیید وجود ندارد.")
-        if (approval == null || approval.optString("review_stage") != "PRE_CONFIRMATION" ||
-            approval.optString("decision") != "APPROVE" || !approval.optBoolean("execution_consistent", false) ||
-            !approval.optBoolean("confirmation_allowed", false)) {
-            return ToolResult(false, "تأیید فاکتور بدون مجوز معتبر بازبینی مستقل مجاز نیست.")
-        }
-        val currentCustomer = inv.optJSONObject("customer")?.optString("name").orEmpty()
-        val currentProduct = inv.optJSONArray("items")?.optJSONObject(0)
-        val matches = approval.optString("approved_invoice_id") == inv.optString("invoice_id") &&
-            approval.optString("approved_customer_name") == currentCustomer &&
-            approval.optString("approved_product_name") == currentProduct?.optString("name").orEmpty() &&
-            approval.optString("approved_quantity") == currentProduct?.optInt("quantity", 0).toString() &&
-            approval.optString("approved_total_toman") == inv.optLong("total_toman", -1L).toString()
-        if (!matches) return ToolResult(false, "مجوز بازبین با شناسه یا اطلاعات فاکتور فعلی تطابق ندارد؛ تأیید مسدود شد.")
         if (inv.optString("status") != "DRAFT_SIMULATED") {
             return ToolResult(false, "فقط پیش‌نویس فاکتور را می‌توان تأیید کرد؛ وضعیت فعلی=${inv.optString("status")}.")
         }
@@ -127,9 +114,9 @@ class SimulatedAccountingTools {
         val actualTotal = inv.optLong("total_toman", -1L)
         if (actualTotal <= 0L) return ToolResult(false, "مبلغ فاکتور معتبر نیست.")
         inv.put("status", "CONFIRMED_SIMULATED")
-            .put("confirmation", "INDEPENDENT_REVIEW_APPROVED")
+            .put("confirmation", "MODEL_REQUESTED")
             .put("confirmed_total_toman", actualTotal)
-        return ToolResult(true, "بازبین مستقل اجازه تأیید داد؛ فاکتور آزمایشی با مبلغ $actualTotal تومان تأیید شد.", inv)
+        return ToolResult(true, "فاکتور آزمایشی با مبلغ $actualTotal تومان تأیید شد.", inv)
     }
     private fun simulateSend(args: JSONObject): ToolResult {
         val inv = invoice ?: return ToolResult(false, "فاکتور آزمایشی برای ارسال وجود ندارد.")
