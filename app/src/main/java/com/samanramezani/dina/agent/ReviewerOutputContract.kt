@@ -77,7 +77,7 @@ All seven keys are required. Keep reason concise. evidence_checked should list o
             }
             if (inString) {
                 if (escaped) escaped = false
-                else if (ch == '\\\\') escaped = true
+                else if (ch == '\\') escaped = true
                 else if (ch == '"') inString = false
                 continue
             }
