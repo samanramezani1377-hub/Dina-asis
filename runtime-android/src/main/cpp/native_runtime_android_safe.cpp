@@ -1807,6 +1807,17 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeParseAssistantOutput
         common_chat_session session(templates.get(), vocab, inputs);
         const common_chat_input tokenized = common_chat_input_tokenize(vocab, output);
         const common_chat_msg & message = session.finish(tokenized);
+        // Never allow unparsed LFM3 protocol markup to be mistaken for ordinary final content.
+        if (message.content.find("<tool_call") != std::string::npos ||
+            message.content.find("</tool_call>") != std::string::npos ||
+            message.content.find("<function=") != std::string::npos ||
+            message.content.find("<parameter=") != std::string::npos) {
+            throw std::runtime_error("llama.cpp chat parser did not extract the LFM3 tool call into structured tool_calls");
+        }
+        if (message.content.find("<think") != std::string::npos ||
+            message.content.find("</think>") != std::string::npos) {
+            throw std::runtime_error("llama.cpp chat parser left LFM3 thinking markers inside assistant content");
+        }
         return env->NewStringUTF(message.to_json_oaicompat().dump_safe().c_str());
     } catch (const std::exception & e) {
         common_json error = common_json::object();
