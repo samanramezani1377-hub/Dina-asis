@@ -1699,3 +1699,102 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
     checkpoint(result == 0 ? "NATIVE_GENERATE_RETURNED_SUCCESS" : "NATIVE_GENERATE_RETURNED_FAILURE");
     return result;
 }
+
+
+// Native LFM3 chat protocol bridge. Keep transport/template parsing in llama.cpp;
+// Kotlin receives structured messages and remains responsible for business validation.
+#include "chat.h"
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeChatTemplateInfo(
+        JNIEnv *env, jclass) {
+    std::lock_guard<std::mutex> runtime_lock(g_native_runtime_mutex);
+    common_json info = common_json::object();
+    if (!g_model) {
+        info["available"] = false;
+        info["error"] = "No model is loaded";
+        return env->NewStringUTF(info.dump().c_str());
+    }
+    const char * default_template = llama_model_chat_template(g_model, nullptr);
+    const char * tool_template = llama_model_chat_template(g_model, "tool_use");
+    info["available"] = true;
+    info["default_template_present"] = default_template != nullptr && default_template[0] != '\0';
+    info["default_template"] = default_template ? default_template : "";
+    info["tool_use_template_present"] = tool_template != nullptr && tool_template[0] != '\0';
+    info["tool_use_template"] = tool_template ? tool_template : "";
+    info["template_is_explicit"] = default_template != nullptr && default_template[0] != '\0';
+    info["llama_cpp_revision"] = AI_CHAT_LLAMA_CPP_SHA;
+    return env->NewStringUTF(info.dump_safe().c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeFormatChat(
+        JNIEnv *env, jclass, jstring jmessages, jboolean add_assistant) {
+    std::lock_guard<std::mutex> runtime_lock(g_native_runtime_mutex);
+    if (!g_model || !jmessages) return env->NewStringUTF("");
+    const char * raw = env->GetStringUTFChars(jmessages, nullptr);
+    if (!raw) return env->NewStringUTF("");
+    const std::string messages_json(raw);
+    env->ReleaseStringUTFChars(jmessages, raw);
+    try {
+        const common_json messages = common_json::parse(messages_json);
+        if (!messages.is_array() || messages.empty()) {
+            throw std::runtime_error("Chat messages must be a non-empty JSON array");
+        }
+        auto parsed_messages = common_chat_msgs_parse_oaicompat(messages);
+        if (parsed_messages.empty()) {
+            throw std::runtime_error("No valid chat messages were supplied");
+        }
+        auto templates = common_chat_templates_init(g_model, "");
+        if (!templates || !common_chat_templates_was_explicit(templates.get())) {
+            throw std::runtime_error("The loaded GGUF does not provide an explicit chat template");
+        }
+        common_chat_templates_inputs inputs;
+        inputs.messages = std::move(parsed_messages);
+        inputs.add_generation_prompt = add_assistant == JNI_TRUE;
+        inputs.enable_thinking = true;
+        inputs.use_jinja = true;
+        const auto formatted = common_chat_templates_apply(templates.get(), inputs).prompt.str();
+        if (formatted.empty()) throw std::runtime_error("The GGUF chat template produced an empty prompt");
+        return env->NewStringUTF(formatted.c_str());
+    } catch (const std::exception & e) {
+        common_json error = common_json::object();
+        error["error"] = e.what();
+        return env->NewStringUTF(error.dump_safe().c_str());
+    }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeParseAssistantOutput(
+        JNIEnv *env, jclass, jstring joutput) {
+    std::lock_guard<std::mutex> runtime_lock(g_native_runtime_mutex);
+    if (!g_model || !joutput) return env->NewStringUTF("{\\"error\\":\\"No model is loaded or output is null\\"}");
+    const char * raw = env->GetStringUTFChars(joutput, nullptr);
+    if (!raw) return env->NewStringUTF("{\\"error\\":\\"Could not decode assistant output\\"}");
+    const std::string output(raw);
+    env->ReleaseStringUTFChars(joutput, raw);
+    try {
+        const llama_vocab * vocab = llama_model_get_vocab(g_model);
+        if (!vocab) throw std::runtime_error("Loaded model has no vocabulary");
+        auto templates = common_chat_templates_init(g_model, "");
+        if (!templates || !common_chat_templates_was_explicit(templates.get())) {
+            throw std::runtime_error("The loaded GGUF does not provide an explicit chat template");
+        }
+        common_chat_templates_inputs inputs;
+        common_chat_msg seed;
+        seed.role = "user";
+        seed.content = "Parse the following assistant turn.";
+        inputs.messages.push_back(seed);
+        inputs.add_generation_prompt = true;
+        inputs.enable_thinking = true;
+        inputs.use_jinja = true;
+        common_chat_session session(templates.get(), vocab, inputs);
+        const common_chat_input tokenized = common_chat_input_tokenize(vocab, output);
+        const common_chat_msg & message = session.finish(tokenized);
+        return env->NewStringUTF(message.to_json_oaicompat().dump_safe().c_str());
+    } catch (const std::exception & e) {
+        common_json error = common_json::object();
+        error["error"] = e.what();
+        return env->NewStringUTF(error.dump_safe().c_str());
+    }
+}
