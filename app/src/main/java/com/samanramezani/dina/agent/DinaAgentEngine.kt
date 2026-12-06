@@ -511,7 +511,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("pre_confirmation_review_attempts", preConfirmationReviewAttempts)
             .put("chat_template", "lfm3_chatml_xml_thinking")
             .put("tool_generation_grammar_constrained_decoding", false)
-            .put("review_generation_grammar_constrained_decoding", true)
+            .put("review_generation_grammar_constrained_decoding",
+                finalReview?.optBoolean("review_grammar_constrained_decoding", true) ?: true)
+            .put("review_generation_grammar_fallback",
+                finalReview?.optBoolean("review_grammar_fallback", false) ?: false)
             .put("sampling", JSONObject().put("temperature", 0.1).put("top_k", 50).put("top_p", 0.95).put("min_p", 0.0).put("presence_penalty", 0.0))
             .put("wall_time_ms", System.currentTimeMillis() - started)
         val finalPlan = AgentPlan(
@@ -597,13 +600,26 @@ For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.
         val started = System.currentTimeMillis()
         val raw = StringBuilder()
         var stats: NativeGenerationStats? = null
+        var grammarFallback = false
         return try {
             val reviewerSystemPrefixTokens = systemPrefixTokenCount(prompt)
             logs.info("KV cache reviewer؛ persistentSystemPrefixTokens=$reviewerSystemPrefixTokens")
-            NativeLlamaCpp.generate(prompt, 2048, 0.1f, 20, 0.9f, 0.0f,
-                grammar = reviewerJsonGrammar(), presencePenalty = 0.0f,
-                cachePrefixTokens = reviewerSystemPrefixTokens,
-                onStats = { stats = it }).collect { raw.append(it) }
+            try {
+                NativeLlamaCpp.generate(prompt, 2048, 0.1f, 20, 0.9f, 0.0f,
+                    grammar = reviewerJsonGrammar(), presencePenalty = 0.0f,
+                    cachePrefixTokens = reviewerSystemPrefixTokens,
+                    onStats = { stats = it }).collect { raw.append(it) }
+            } catch (generationError: Throwable) {
+                if (generationError.message?.contains("code=13") != true) throw generationError
+                grammarFallback = true
+                raw.clear()
+                stats = null
+                logs.warn("Grammar Sampler در Native ساخته نشد؛ بازبینی با تولید آزاد و اعتبارسنجی سخت‌گیرانه JSON دوباره اجرا می‌شود.")
+                NativeLlamaCpp.generate(prompt, 2048, 0.1f, 20, 0.9f, 0.0f,
+                    grammar = null, presencePenalty = 0.0f,
+                    cachePrefixTokens = reviewerSystemPrefixTokens,
+                    onStats = { stats = it }).collect { raw.append(it) }
+            }
             val text = raw.toString()
             val parsed = JSONObject(text.trim().substringBefore("<|im_end|>").trim())
             val decision = parsed.optString("decision").uppercase()
@@ -638,6 +654,8 @@ For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.
                 .put("review_generation_ms",stats?.generationMs ?: JSONObject.NULL)
                 .put("review_output_tokens",stats?.generatedTokens ?: JSONObject.NULL)
                 .put("review_wall_time_ms",System.currentTimeMillis()-started).put("raw_review_output",text)
+                .put("review_grammar_fallback",grammarFallback)
+                .put("review_grammar_constrained_decoding",!grammarFallback)
             logs.info("بازبینی مستقل پایان یافت؛ decision=$decision | stage=$reviewStage | زمان=" + (System.currentTimeMillis()-started) + "ms")
             parsed
         } catch (t: Throwable) {
@@ -656,6 +674,8 @@ For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.
                 .put("review_generation_ms",stats?.generationMs ?: JSONObject.NULL)
                 .put("review_output_tokens",stats?.generatedTokens ?: JSONObject.NULL)
                 .put("review_wall_time_ms",System.currentTimeMillis()-started).put("raw_review_output",raw.toString())
+                .put("review_grammar_fallback",grammarFallback)
+                .put("review_grammar_constrained_decoding",!grammarFallback)
         }
     }
 
