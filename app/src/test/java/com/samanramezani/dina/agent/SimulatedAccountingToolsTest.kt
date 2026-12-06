@@ -123,7 +123,11 @@ class SimulatedAccountingToolsTest {
                 .put("quantity", 1).put("unit_price_toman", 125_000L)
         ))
         assertTrue(priced.success)
-        val draft = tools.execute(PlannedStep("4", "create_invoice", JSONObject()))
+        // Customer lookup is a separate prerequisite; the model may choose this order.
+        assertTrue(tools.execute(PlannedStep(
+            "4", "find_customer", JSONObject().put("name", "مشتری تست")
+        )).success)
+        val draft = tools.execute(PlannedStep("5", "create_invoice", JSONObject()))
         assertTrue(draft.summary, draft.success)
         assertEquals(125_000L, draft.data.getLong("total_toman"))
     }
@@ -136,11 +140,14 @@ class SimulatedAccountingToolsTest {
         )
     }
 
-    @Test fun rejectsProductWithoutExplicitPositivePrice() {
-        val result = SimulatedAccountingTools().execute(PlannedStep(
+    @Test fun acceptsProductLookupWithoutPriceAndDefersInvoiceUntilPriceExists() {
+        val tools = SimulatedAccountingTools()
+        val result = tools.execute(PlannedStep(
             "1", "find_product", JSONObject().put("name", "محصول بدون قیمت")
         ))
-        assertFalse(result.success)
+        assertTrue(result.summary, result.success)
+        assertFalse(result.data.has("unit_price_toman"))
+        assertFalse(tools.execute(PlannedStep("2", "create_invoice", JSONObject())).success)
     }
     @Test fun supportsCustomerFirstAndOptionalCalculateTotalArguments() {
         val tools = SimulatedAccountingTools()
