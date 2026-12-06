@@ -82,13 +82,13 @@ class AgentPlanParserTest {
     }
 
     @Test fun optionalFollowUpQuestionDoesNotTurnACompletedAnswerIntoClarification() {
-        val plan = AgentPlanParser.parse("reasoning</think>\\n\\nفاکتور آزمایشی با مبلغ ۶۱٬۸۰۰٬۰۰۰ تومان آماده شد.\\nآیا می‌خواهید آن را تأیید کنم؟")
+        val plan = AgentPlanParser.parse("reasoning</think>\n\nفاکتور آزمایشی با مبلغ ۶۱٬۸۰۰٬۰۰۰ تومان آماده شد.\\nآیا می‌خواهید آن را تأیید کنم؟")
         assertFalse(plan.needsClarification)
         assertTrue(plan.finalAnswer!!.contains("آیا می‌خواهید"))
     }
 
     @Test fun directMissingInformationQuestionRemainsClarification() {
-        val plan = AgentPlanParser.parse("reasoning</think>\\n\\nنام مشتری چیست؟")
+        val plan = AgentPlanParser.parse("reasoning</think>\n\nنام مشتری چیست؟")
         assertTrue(plan.needsClarification)
         assertEquals("نام مشتری چیست؟", plan.questions.single())
     }
