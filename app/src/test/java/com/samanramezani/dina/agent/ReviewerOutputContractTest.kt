@@ -80,7 +80,7 @@ class ReviewerOutputContractTest {
             ReviewerOutputContract.parseAndValidate(valid() + valid())
             fail("Expected multiple objects to be rejected")
         } catch (e: IllegalArgumentException) {
-            assertTrue(e.message!!.contains("exactly one"))
+            assertTrue(e.message!!.contains("extra content"))
         }
     }
 
