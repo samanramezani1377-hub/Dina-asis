@@ -169,4 +169,10 @@ class AgentPlanParserTest {
         assertTrue(first.getJSONObject("function").has("parameters"))
     }
 
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsJsonPlanWhenNativeParserDidNotExtractToolCalls() {
+        AgentPlanParser.parse(NativeAssistantMessage("assistant", """{"steps":[]}""", "", emptyList()))
+    }
+
 }
