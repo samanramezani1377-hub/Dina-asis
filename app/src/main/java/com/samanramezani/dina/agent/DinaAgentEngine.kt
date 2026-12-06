@@ -162,9 +162,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val results = mutableListOf<JSONObject>()
         var failed = false
         for ((index, step) in plan.steps.withIndex()) {
+            logs.info("STAGE_BEGIN legacy_tool tool=${step.tool} step=${step.id} index=${index + 1}/${plan.steps.size}")
             logs.info("اجرای مرحله ${index + 1}/${plan.steps.size}: tool=${step.tool}")
             val result = try {
-                tools.execute(step)
+                tools.execute(step).also { logs.info("STAGE_END legacy_tool tool=${step.tool} success=${it.success} summary=${it.summary}") }
             } catch (t: Throwable) {
                 logs.error("استثنا در ابزار ${step.tool}", t)
                 throw t
