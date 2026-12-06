@@ -542,7 +542,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 .put("review_generation_ms", stats?.generationMs ?: JSONObject.NULL)
                 .put("review_output_tokens", stats?.generatedTokens ?: JSONObject.NULL)
                 .put("review_wall_time_ms", System.currentTimeMillis() - started)
-                .put("raw_review_output", raw.toString())
+                .put("raw_review_output", reviewerParsedContent)
         }
     }
 
