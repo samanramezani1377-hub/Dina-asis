@@ -450,7 +450,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("context_compactions", contextCompactions)
             .put("final_review_attempts", finalReviewAttempts)
             .put("chat_template_source", "loaded_gguf_metadata")
-            .put("chat_template_available", runCatching { NativeLlamaCpp.chatTemplateInfo().defaultTemplatePresent }.getOrDefault(false))
+            .put("chat_template_available", runCatching {
+                val info = NativeLlamaCpp.chatTemplateInfo()
+                info.defaultTemplatePresent || info.toolUseTemplatePresent
+            }.getOrDefault(false))
             .put("chat_template_is_explicit", runCatching { NativeLlamaCpp.chatTemplateInfo().templateIsExplicit }.getOrDefault(false))
             .put("chat_template_tool_use_available", runCatching { NativeLlamaCpp.chatTemplateInfo().toolUseTemplatePresent }.getOrDefault(false))
             .put("llama_cpp_revision", runCatching { NativeLlamaCpp.chatTemplateInfo().llamaCppRevision }.getOrDefault("unknown"))
