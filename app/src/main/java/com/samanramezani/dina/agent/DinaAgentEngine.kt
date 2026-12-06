@@ -195,6 +195,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         var completed = false
         var parseFailures = 0
         var previousNativeParseError: String? = null
+        var consecutiveNativeParseFailures = 0
         var toolFailures = 0
         var contextCompactions = 0
         val contextLimit = runCatching { NativeLlamaCpp.contextLength() }.getOrDefault(8192).coerceAtLeast(4096)
@@ -301,11 +302,12 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 NativeLlamaCpp.parseAssistantOutput(raw, AgentToolRegistry.nativeToolsJson())
             } catch (t: Throwable) {
                 parseFailures++
+                consecutiveNativeParseFailures++
                 val parseError = t.message ?: "parse failed"
                 logs.error("llama.cpp نتوانست پیام LFM3 نوبت $turn را طبق قالب GGUF تجزیه کند؛ فرصت اصلاح=$parseFailures", t)
                 rawTurns.append("\n\n--- LFM3 TURN ").append(turn).append(" ---\n")
                     .append(JSONObject().put("native_parse_error", parseError).toString())
-                if (parseError == previousNativeParseError || parseFailures >= 2) {
+                if (parseError == previousNativeParseError || consecutiveNativeParseFailures >= 2) {
                     failed = true
                     logs.error("خطای parser پس از یک تلاش اصلاح تکرار شد؛ برای جلوگیری از تولید بی‌فایده بیشتر، اجرا متوقف شد.")
                     break
@@ -317,6 +319,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 history += toolResponse(feedback, "validation")
                 continue
             }
+            consecutiveNativeParseFailures = 0
+            previousNativeParseError = null
             val safeToolCalls = JSONArray().apply {
                 parsedMessage.toolCalls.forEach { call ->
                     put(JSONObject().put("name", call.name).put("arguments", call.arguments).put("id", call.id ?: JSONObject.NULL))
