@@ -1729,7 +1729,7 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeChatTemplateInfo(
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeFormatChat(
-        JNIEnv *env, jclass, jstring jmessages, jboolean add_assistant) {
+        JNIEnv *env, jclass, jstring jmessages, jstring jtools, jboolean add_assistant) {
     std::lock_guard<std::mutex> runtime_lock(g_native_runtime_mutex);
     if (!g_model || !jmessages) return env->NewStringUTF("");
     const char * raw = env->GetStringUTFChars(jmessages, nullptr);
@@ -1751,6 +1751,14 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeFormatChat(
         }
         common_chat_templates_inputs inputs;
         inputs.messages = std::move(parsed_messages);
+        if (jtools) {
+            const char * tools_raw = env->GetStringUTFChars(jtools, nullptr);
+            if (!tools_raw) throw std::runtime_error("Could not decode tool definitions");
+            const common_json tools_json = common_json::parse(tools_raw);
+            env->ReleaseStringUTFChars(jtools, tools_raw);
+            if (!tools_json.is_array()) throw std::runtime_error("Tool definitions must be a JSON array");
+            inputs.tools = common_chat_tools_parse_oaicompat(tools_json);
+        }
         inputs.add_generation_prompt = add_assistant == JNI_TRUE;
         inputs.enable_thinking = true;
         inputs.use_jinja = true;
@@ -1766,7 +1774,7 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeFormatChat(
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeParseAssistantOutput(
-        JNIEnv *env, jclass, jstring joutput) {
+        JNIEnv *env, jclass, jstring joutput, jstring jtools) {
     std::lock_guard<std::mutex> runtime_lock(g_native_runtime_mutex);
     if (!g_model || !joutput) return env->NewStringUTF("{\\"error\\":\\"No model is loaded or output is null\\"}");
     const char * raw = env->GetStringUTFChars(joutput, nullptr);
@@ -1785,6 +1793,14 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeParseAssistantOutput
         seed.role = "user";
         seed.content = "Parse the following assistant turn.";
         inputs.messages.push_back(seed);
+        if (jtools) {
+            const char * tools_raw = env->GetStringUTFChars(jtools, nullptr);
+            if (!tools_raw) throw std::runtime_error("Could not decode tool definitions");
+            const common_json tools_json = common_json::parse(tools_raw);
+            env->ReleaseStringUTFChars(jtools, tools_raw);
+            if (!tools_json.is_array()) throw std::runtime_error("Tool definitions must be a JSON array");
+            inputs.tools = common_chat_tools_parse_oaicompat(tools_json);
+        }
         inputs.add_generation_prompt = true;
         inputs.enable_thinking = true;
         inputs.use_jinja = true;
