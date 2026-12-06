@@ -33,16 +33,26 @@ class SimulatedAccountingTools {
 
     private fun findProduct(args: JSONObject): ToolResult {
         val name = args.optString("name").trim()
-        val quantity = args.optInt("quantity", 1)
-        val unitPrice = args.optLong("unit_price_toman", 0L)
         if (name.isBlank()) return ToolResult(false, "نام محصول مشخص نشده است.")
-        if (quantity <= 0 || unitPrice <= 0L) return ToolResult(false, "تعداد یا قیمت واحد محصول معتبر نیست.")
-        val changed = product == null || product?.optString("name") != name ||
-            product?.optInt("quantity") != quantity || product?.optLong("unit_price_toman") != unitPrice
+        val sameProduct = product?.optString("name") == name
+        val quantity = if (args.has("quantity") && !args.isNull("quantity")) args.optInt("quantity")
+            else if (sameProduct) product?.optInt("quantity", 1) ?: 1 else 1
+        val hasRequestedPrice = args.has("unit_price_toman") && !args.isNull("unit_price_toman")
+        val requestedPrice = if (hasRequestedPrice) args.optLong("unit_price_toman", 0L) else 0L
+        if (quantity <= 0 || (hasRequestedPrice && requestedPrice <= 0L)) {
+            return ToolResult(false, "تعداد یا قیمت واحد محصول معتبر نیست.")
+        }
+        val existingPrice = if (sameProduct) product?.optLong("unit_price_toman", 0L) ?: 0L else 0L
+        val unitPrice = if (hasRequestedPrice) requestedPrice else existingPrice
+        val changed = !sameProduct || product?.optInt("quantity", 1) != quantity ||
+            (hasRequestedPrice && existingPrice != requestedPrice)
         if (changed) invoice = null
-        product = JSONObject().put("id", "TEST-PRODUCT-A").put("name", name)
-            .put("quantity", quantity).put("unit_price_toman", unitPrice).put("record_type", "MOCK")
-        return ToolResult(true, "محصول آزمایشی ثبت شد: $name × $quantity؛ هر واحد $unitPrice تومان", product!!)
+        val selected = JSONObject().put("id", "TEST-PRODUCT-A").put("name", name)
+            .put("quantity", quantity).put("record_type", "MOCK")
+        if (unitPrice > 0L) selected.put("unit_price_toman", unitPrice)
+        product = selected
+        val priceText = if (unitPrice > 0L) "؛ هر واحد $unitPrice تومان" else "؛ قیمت واحد هنوز مشخص نشده است"
+        return ToolResult(true, "محصول آزمایشی انتخاب شد: $name × $quantity$priceText", JSONObject(selected.toString()))
     }
 
     private fun calculateTotal(args: JSONObject): ToolResult {
