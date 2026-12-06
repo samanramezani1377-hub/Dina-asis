@@ -653,6 +653,8 @@ static void append_native_trace(const char *text) {
         out << text;
         if (text[std::strlen(text) - 1] != '\n') out << '\n';
         out.flush();
+        // Flush the separately pre-opened append fd as well; fatal handlers use this fd.
+        if (g_native_fatal_fd >= 0) fsync(g_native_fatal_fd);
     }
 }
 
