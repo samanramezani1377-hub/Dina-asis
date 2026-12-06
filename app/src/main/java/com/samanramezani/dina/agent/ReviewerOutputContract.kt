@@ -11,7 +11,7 @@ internal object ReviewerOutputContract {
     private val thinkBlock = Regex("<think\\b[^>]*>.*?</think>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     // Ignore only known ChatML/LFM3 transport wrappers outside the JSON payload.
     // Arbitrary natural-language commentary remains a contract violation.
-    private val protocolEnvelope = Regex("""(?:<\\|(?:startoftext|im_start|im_end|endoftext|channel|meta_sep|meta_start)\\|>|</\\|(?:startoftext|im_start|im_end|endoftext|channel|meta_sep|meta_start)\\|>)(?:assistant|user|system|tool|analysis|final)?|</answer>""", RegexOption.IGNORE_CASE)
+    private val protocolEnvelope = Regex("""(?:<\|(?:startoftext|im_start|im_end|endoftext|channel|meta_sep|meta_start)\|>|</\|(?:startoftext|im_start|im_end|endoftext|channel|meta_sep|meta_start)\|>)(?:assistant|user|system|tool|analysis|final)?|</answer>""", RegexOption.IGNORE_CASE)
     private val allowedDecisions = setOf("APPROVE", "REVISE", "REJECT")
 
     fun buildPrompt(evidence: JSONObject, previousFormatError: String? = null): String = buildString {
