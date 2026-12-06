@@ -42,6 +42,9 @@ object AgentPlanParser {
         require(visible.isNotBlank()) {
             "Native assistant message contains neither a tool call, clarification, nor final content."
         }
+        require(!(visible.startsWith("{") && visible.endsWith("}"))) {
+            "LFM3 returned a JSON plan as plain content instead of native structured tool_calls."
+        }
         return AgentPlan("LFM3 native final response", false, emptyList(), emptyList(), message.content, visible)
     }
 
