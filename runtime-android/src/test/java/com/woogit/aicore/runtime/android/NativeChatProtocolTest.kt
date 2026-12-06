@@ -9,12 +9,13 @@ class NativeChatProtocolTest {
             role = "assistant",
             content = "",
             reasoningContent = "internal",
-            toolCalls = listOf(NativeChatToolCall("find_customer", """{"name":"احمدی"}"""))
+            toolCalls = listOf(NativeChatToolCall("find_customer", """{"name":"احمدی"}""", "call-1"))
         )
         val json = message.toJsonObject()
         assertEquals("assistant", json.getString("role"))
         assertEquals("internal", json.getString("reasoning_content"))
         val call = json.getJSONArray("tool_calls").getJSONObject(0)
+        assertEquals("call-1", call.getString("id"))
         assertEquals("find_customer", call.getJSONObject("function").getString("name"))
         assertEquals("""{"name":"احمدی"}""", call.getJSONObject("function").getString("arguments"))
     }
@@ -25,6 +26,7 @@ class NativeChatProtocolTest {
         assertEquals("assistant", message.role)
         assertEquals("hidden", message.reasoningContent)
         assertEquals("find_product", message.toolCalls.single().name)
+        assertEquals("call-2", message.toolCalls.single().id)
         assertTrue(message.toolCalls.single().arguments.contains("\"quantity\":1"))
     }
 
