@@ -202,8 +202,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 .put("success", result.success)
                 .put("summary", result.summary)
                 .put("data", result.data)
-            return "<|im_start|>tool\n<tool_response>\n" + payload.toString() +
-                "\n</tool_response><|im_end|>\n"
+            // Native LFM3 history uses a normal tool-role message; the result is its content.
+            return "<|im_start|>tool\n" + payload.toString() + "<|im_end|>\n"
         }
 
         fun assistantHistory(raw: String): String {
@@ -231,16 +231,14 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     .put("tool_history", JSONArray(executed))
                     .toString()
                 history.clear()
-                history += "<|im_start|>tool\n<tool_response>\n" + summary +
-                    "\n</tool_response><|im_end|>\n"
+                history += "<|im_start|>tool\n" + summary + "<|im_end|>\n"
                 history.addAll(recent)
                 prompt = currentConversation()
                 tokens = runCatching { NativeLlamaCpp.countTokens(prompt) }.getOrDefault(0)
                 if (tokens > inputBudget && history.size > 2) {
                     val lastTwo = history.takeLast(2)
                     history.clear()
-                    history += "<|im_start|>tool\n<tool_response>\n" + summary +
-                        "\n</tool_response><|im_end|>\n"
+                    history += "<|im_start|>tool\n" + summary + "<|im_end|>\n"
                     history.addAll(lastTwo)
                     prompt = currentConversation()
                     tokens = runCatching { NativeLlamaCpp.countTokens(prompt) }.getOrDefault(0)
@@ -535,7 +533,7 @@ Never invent values, tool results, records, or completed actions.
 Use the LFM3 XML tool-call format and declared function/parameter names. Include required parameters and use ASCII digits for numeric values. Escape XML special characters in parameter values (for example &amp;, &lt;, &gt;, &quot;). Return only the next tool_call in this response; do not include additional unexecuted calls. Do not claim completion in the same response as a tool call. You may reason before the tool call inside the thinking block.
 If a required value is missing or genuinely ambiguous, ask one concise clarification question instead of guessing. If a tool returns an error, understand the error, correct the call or choose another valid route; never repeat an identical failed call unchanged.
 Only call confirm_invoice when your interpretation of the complete original request is that the user asks for confirmation; creating a draft does not imply confirmation. Only call send_invoice when your interpretation of the complete original request is that the user asks to send. The send tool itself requires a confirmed invoice.
-When you need information from the user, after closing </think> return exactly one <clarification>...</clarification> block containing the question. Do not rely on wording or punctuation for the app to infer that a plain response is a clarification. When the task is complete, after closing </think> return exactly one <final_answer>...</final_answer> block containing the complete user-facing answer. Do not combine these tags or return untagged final prose.
+When you need information from the user, after closing </think> return exactly one <clarification>...</clarification> block containing the question. This is the only task-specific marker needed for clarification. When the task is complete, close </think> and write the complete user-facing answer as ordinary assistant message text; do not wrap a normal final answer in a custom tag.
 When the user's goal is complete, provide a concise final answer without another tool call. Write fluent, natural Persian; avoid malformed wording, unnecessary parenthetical translations, and repeated statements. State clearly whether the result is a draft, confirmed, or sent. These are local simulated tools only; never claim that a real invoice, message, or external action was created, confirmed, or sent.""".trimIndent())
         append("\n<|im_end|>\n<|im_start|>user\n")
         append(request.trim())
