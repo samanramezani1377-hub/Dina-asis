@@ -43,7 +43,7 @@ class ReviewerOutputContractTest {
             ReviewerOutputContract.parseAndValidate(valid().dropLast(2))
             fail("Expected truncated JSON to be rejected")
         } catch (e: IllegalArgumentException) {
-            assertTrue(e.message!!.contains("incomplete"))
+            assertTrue(e.message!!.contains("JSON object"))
         }
     }
 
@@ -52,7 +52,7 @@ class ReviewerOutputContractTest {
             ReviewerOutputContract.parseAndValidate("Here is the result: " + valid())
             fail("Expected surrounding prose to be rejected")
         } catch (e: IllegalArgumentException) {
-            assertTrue(e.message!!.contains("outside"))
+            assertTrue(e.message!!.contains("exactly one JSON object"))
         }
     }
 
