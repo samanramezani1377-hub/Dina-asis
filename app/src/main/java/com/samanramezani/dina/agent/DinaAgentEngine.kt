@@ -162,10 +162,9 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val results = mutableListOf<JSONObject>()
         var failed = false
         for ((index, step) in plan.steps.withIndex()) {
-            logs.info("STAGE_BEGIN legacy_tool tool=${step.tool} step=${step.id} index=${index + 1}/${plan.steps.size}")
             logs.info("اجرای مرحله ${index + 1}/${plan.steps.size}: tool=${step.tool}")
             val result = try {
-                tools.execute(step).also { logs.info("STAGE_END legacy_tool tool=${step.tool} success=${it.success} summary=${it.summary}") }
+                tools.execute(step)
             } catch (t: Throwable) {
                 logs.error("استثنا در ابزار ${step.tool}", t)
                 throw t
@@ -468,11 +467,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     step.tool == "send_invoice" && !explicitlyRequestsSend ->
                         ToolResult(false, "Sending is not permitted because the user did not explicitly request sending.")
                     else -> {
-                        val invoiceBeforeTool = if (step.tool == "confirm_invoice" || step.tool == "send_invoice") tools.currentInvoiceSnapshot() else null
-                        logs.info("STAGE_BEGIN tool=${step.tool} step=${step.id} invoiceId=${invoiceBeforeTool?.optString("invoice_id")} invoiceStatus=${invoiceBeforeTool?.optString("status")} reviewerDecision=${confirmationApproval?.optString("decision")}")
                         logs.info("اجرای ابزار LFM3: ${step.tool} | arguments=${step.arguments}")
                         tools.execute(step, confirmationApproval).also { result ->
-                            logs.info("STAGE_END tool=${step.tool} step=${step.id} success=${result.success} summary=${result.summary}")
                             attempted[signature] = result
                             if (result.success) toolStateVersion++
                         }
@@ -562,17 +558,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
      * final execution evidence; no LFM3 conversation/history is passed to this prompt.
      * The currently loaded GGUF is reused because this runtime exposes one native model slot.
      */
-    private fun reviewerJsonGrammar() = """
-        root ::= "{" ws "\"decision\"" ws ":" ws decision "," ws "\"execution_consistent\"" ws ":" ws boolean "," ws "\"confirmation_allowed\"" ws ":" ws boolean "," ws "\"corrected_final_answer\"" ws ":" ws string "," ws "\"issues\"" ws ":" ws string-array "," ws "\"reason\"" ws ":" ws string "," ws "\"detailed_analysis\"" ws ":" ws string "," ws "\"evidence_checked\"" ws ":" ws string-array "," ws "\"retry_instruction\"" ws ":" ws string "," ws "\"approved_invoice_id\"" ws ":" ws string "," ws "\"approved_customer_name\"" ws ":" ws string "," ws "\"approved_product_name\"" ws ":" ws string "," ws "\"approved_quantity\"" ws ":" ws string "," ws "\"approved_total_toman\"" ws ":" ws string "}" ws
-        decision ::= "\"APPROVE\"" | "\"REVISE\"" | "\"REJECT\""
-        boolean ::= "true" | "false"
-        string-array ::= "[" ws (string (ws "," ws string)*)? ws "]"
-        string ::= "\"" string-char* "\""
-        string-char ::= [^\x00-\x1F"\\] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F])
-        ws ::= [ \t\n\r]*
-    """.trimIndent()
-
-    /** Extract a JSON object from LFM3 output while ignoring its optional thinking/channel wrappers. */
     private fun extractReviewerJson(raw: String): JSONObject {
         var source = raw.substringBefore("<|im_end|>").trim()
         // LFM3 may emit a free-form <think> section before the requested JSON.
@@ -662,35 +647,18 @@ For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.
             append("\n<|im_end|>\n<|im_start|>assistant\n")
         }
         val started = System.currentTimeMillis()
-        logs.info("STAGE_BEGIN reviewer stage=$reviewStage promptChars=${prompt.length} maxTokens=2048")
         val raw = StringBuilder()
         var stats: NativeGenerationStats? = null
-        var grammarFallback = false
         return try {
             val reviewerSystemPrefixTokens = systemPrefixTokenCount(prompt)
             logs.info("KV cache reviewer؛ persistentSystemPrefixTokens=$reviewerSystemPrefixTokens")
-            try {
-                NativeLlamaCpp.generate(prompt, 2048, 0.1f, 20, 0.9f, 0.0f,
-                    grammar = reviewerJsonGrammar(), presencePenalty = 0.0f,
-                    cachePrefixTokens = reviewerSystemPrefixTokens,
-                    onStats = { stats = it }).collect { raw.append(it) }
-            } catch (generationError: Throwable) {
-                if (generationError.message?.contains("code=13") != true) throw generationError
-                grammarFallback = true
-                raw.clear()
-                stats = null
-                logs.warn("Grammar Sampler در Native ساخته نشد؛ بازبینی با تولید آزاد و اعتبارسنجی سخت‌گیرانه JSON دوباره اجرا می‌شود.")
-                NativeLlamaCpp.generate(prompt, 2048, 0.1f, 20, 0.9f, 0.0f,
-                    grammar = null, presencePenalty = 0.0f,
-                    cachePrefixTokens = reviewerSystemPrefixTokens,
-                    onStats = { stats = it }).collect { raw.append(it) }
-            }
+            NativeLlamaCpp.generate(prompt, 2048, 0.1f, 20, 0.9f, 0.0f,
+                presencePenalty = 0.0f,
+                cachePrefixTokens = reviewerSystemPrefixTokens,
+                onStats = { stats = it }).collect { raw.append(it) }
             stats?.let { logActualKvCache("Reviewer $reviewStage", it) }
             val text = raw.toString()
-            logs.info("STAGE_END reviewer_generation stage=$reviewStage chars=${text.length} elapsedMs=${System.currentTimeMillis()-started}")
-            logs.info("STAGE_BEGIN reviewer_json_parse stage=$reviewStage")
             val parsed = extractReviewerJson(text)
-            logs.info("STAGE_END reviewer_json_parse stage=$reviewStage decision=${parsed.optString("decision")}")
             val decision = parsed.optString("decision").uppercase()
             require(decision in setOf("APPROVE","REVISE","REJECT"))
             require(parsed.has("execution_consistent") && parsed.has("confirmation_allowed"))
@@ -723,12 +691,9 @@ For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.
                 .put("review_generation_ms",stats?.generationMs ?: JSONObject.NULL)
                 .put("review_output_tokens",stats?.generatedTokens ?: JSONObject.NULL)
                 .put("review_wall_time_ms",System.currentTimeMillis()-started).put("raw_review_output",text)
-                .put("review_grammar_fallback",grammarFallback)
-                .put("review_grammar_constrained_decoding",!grammarFallback)
             logs.info("بازبینی مستقل پایان یافت؛ decision=$decision | stage=$reviewStage | زمان=" + (System.currentTimeMillis()-started) + "ms")
             parsed
         } catch (t: Throwable) {
-            logs.error("STAGE_FAILED reviewer stage=$reviewStage elapsedMs=${System.currentTimeMillis()-started}",t)
             logs.error("بازبینی مستقل نتیجه ناموفق بود؛ نتیجه بدون تأیید نهایی نمی‌ماند.",t)
             JSONObject().put("decision","REVIEW_ERROR").put("review_stage",reviewStage)
                 .put("execution_consistent",false).put("confirmation_allowed",false).put("corrected_final_answer","")
@@ -744,8 +709,6 @@ For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.
                 .put("review_generation_ms",stats?.generationMs ?: JSONObject.NULL)
                 .put("review_output_tokens",stats?.generatedTokens ?: JSONObject.NULL)
                 .put("review_wall_time_ms",System.currentTimeMillis()-started).put("raw_review_output",raw.toString())
-                .put("review_grammar_fallback",grammarFallback)
-                .put("review_grammar_constrained_decoding",!grammarFallback)
         }
     }
 
