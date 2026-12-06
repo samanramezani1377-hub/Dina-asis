@@ -65,9 +65,12 @@ class AgentPlanParserTest {
         AgentPlanParser.parse("<think>Let me inspect the available tools and decide what to call...")
     }
 
-    @Test(expected = IllegalArgumentException::class)
-    fun rejectsUntaggedPlainTextWithoutThePromptPrefix() {
-        AgentPlanParser.parse("The model is still reasoning but did not close its thinking block")
+    @Test
+    fun parsesUntaggedPlainTextAsFinalAnswer() {
+        val plan = AgentPlanParser.parse("The model returned a normal plain-text answer.")
+        assertFalse(plan.needsClarification)
+        assertEquals("The model returned a normal plain-text answer.", plan.finalAnswer)
+        assertTrue(plan.steps.isEmpty())
     }
 
     @Test fun parsesExplicitLFM3ClarificationTag() {
