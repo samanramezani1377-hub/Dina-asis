@@ -283,7 +283,7 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeSetCacheDirectory(
         g_native_fatal_fd = -1;
     }
     g_native_fatal_fd = open(g_native_trace_file.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
-    install_native_fatal_handlers();
+    install_native_fatal_handlers_legacy();
     append_native_trace((std::string("NATIVE_DIAGNOSTICS_READY directory=") +
         g_android_cache_directory + " fatalFd=" + (g_native_fatal_fd >= 0 ? "OPEN" : "FAILED")).c_str());
     return (!g_android_cache_directory.empty() && g_native_fatal_fd >= 0) ? JNI_TRUE : JNI_FALSE;
