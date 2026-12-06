@@ -140,7 +140,7 @@ object NativeLlamaCpp {
 
     fun countTokens(prompt: String): Int = nativeCountTokens(prompt)
 
-    fun generate(prompt: String, maxTokens: Int, temperature: Float, topK: Int, topP: Float, minP: Float, cachePrefixTokens: Int = 0, continuationPrefixTokens: Int = 0, grammar: String? = null, presencePenalty: Float = 0.0f, onStats: ((NativeGenerationStats) -> Unit)? = null): Flow<String> = callbackFlow {
+    fun generate(prompt: String, maxTokens: Int, temperature: Float, topK: Int, topP: Float, minP: Float, cachePrefixTokens: Int = 0, continuationPrefixTokens: Int = 0, presencePenalty: Float = 0.0f, onStats: ((NativeGenerationStats) -> Unit)? = null): Flow<String> = callbackFlow {
         val listener = object : TokenListener {
             override fun onToken(token: String) {
                 // JNI callbacks are synchronous and cannot suspend. The default callbackFlow
@@ -168,13 +168,12 @@ object NativeLlamaCpp {
             }
         }
         val worker = launch {
-            val result = nativeGenerate(prompt, maxTokens, temperature, topK, topP, minP, grammar.orEmpty(), presencePenalty, cachePrefixTokens, continuationPrefixTokens, listener)
+            val result = nativeGenerate(prompt, maxTokens, temperature, topK, topP, minP, presencePenalty, cachePrefixTokens, continuationPrefixTokens, listener)
             if (result == 0 || result == 9) {
                 close()
             } else {
                 val detail = when (result) {
                     7 -> "sampler chain initialization failed"
-                    13 -> "grammar sampler initialization failed"
                     else -> "native generation failed"
                 }
                 close(IllegalStateException("llama.cpp $detail: code=$result"))
@@ -211,7 +210,7 @@ object NativeLlamaCpp {
     @JvmStatic private external fun nativeInstallFatalHandlers()
     @JvmStatic private external fun nativeLoad(path: String, contextLength: Int, gpuLayers: Int, draftPath: String?): Int
     @JvmStatic private external fun nativeCountTokens(prompt: String): Int
-    @JvmStatic private external fun nativeGenerate(prompt: String, maxTokens: Int, temperature: Float, topK: Int, topP: Float, minP: Float, grammar: String, presencePenalty: Float, cachePrefixTokens: Int, continuationPrefixTokens: Int, listener: TokenListener): Int
+    @JvmStatic private external fun nativeGenerate(prompt: String, maxTokens: Int, temperature: Float, topK: Int, topP: Float, minP: Float, presencePenalty: Float, cachePrefixTokens: Int, continuationPrefixTokens: Int, listener: TokenListener): Int
     @JvmStatic private external fun nativeStop()
     @JvmStatic private external fun nativeUnload()
     @JvmStatic private external fun nativeRuntimeInfo(): String
