@@ -297,19 +297,30 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 break
             }
 
-            val plan = try {
-                AgentPlanParser.parse(raw, maxToolCalls = 1)
+            val parsedMessage = try {
+                NativeLlamaCpp.parseAssistantOutput(raw)
             } catch (t: Throwable) {
                 parseFailures++
-                logs.error("خروجی LFM3 در نوبت $turn با قرارداد ابزارها سازگار نبود؛ فرصت اصلاح=$parseFailures", t)
-                history += assistantHistory(raw)
+                logs.error("llama.cpp نتوانست پیام LFM3 نوبت $turn را طبق قالب GGUF تجزیه کند؛ فرصت اصلاح=$parseFailures", t)
+                history += NativeChatMessage(role = "assistant", content = "The previous assistant response could not be parsed.")
+                val feedback = ToolResult(false,
+                    "Native chat parser error: ${t.message ?: "invalid assistant message"}. Return one valid tool call or a concise clarification/final answer.")
+                history += toolResponse(feedback, "validation")
+                continue
+            }
+            val plan = try {
+                AgentPlanParser.parse(parsedMessage, maxToolCalls = 1)
+            } catch (t: Throwable) {
+                parseFailures++
+                logs.error("پیام ساختاریافته LFM3 با قرارداد ابزارها سازگار نبود؛ فرصت اصلاح=$parseFailures", t)
+                history += assistantHistory(parsedMessage)
                 val feedback = ToolResult(false,
                     "Invalid tool response: ${t.message ?: "schema or format error"}. Read the tool schemas and return one corrected valid tool call or a concise clarification question.")
                 history += toolResponse(feedback, "validation")
                 continue
             }
 
-            if (plan.needsClarification && plan.steps.isEmpty()) {
+                        if (plan.needsClarification && plan.steps.isEmpty()) {
                 clarification = plan.questions.firstOrNull() ?: "برای ادامه اطلاعات بیشتری لازم است."
                 logs.warn("LFM3 اطلاعات تکمیلی درخواست کرد؛ هیچ اقدام قابل اجرایی در این پاسخ وجود نداشت.")
                 break
@@ -342,7 +353,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 }
                 if (finalReviewAttempts < 3) {
                     logs.warn("بازبین مغایرت یا خطای بازبینی گزارش کرد؛ بازخورد برای اصلاح به LFM3 برمی‌گردد.")
-                    history += assistantHistory(raw)
+                    history += assistantHistory(parsedMessage)
                     val feedback = JSONObject()
                         .put("review_decision", decision)
                         .put("execution_consistent", consistent)
@@ -360,7 +371,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             }
             if (plan.steps.isEmpty()) {
                 parseFailures++
-                history += assistantHistory(raw)
+                history += assistantHistory(parsedMessage)
                 history += toolResponse(
                     ToolResult(false, "No executable action was found. Choose an available tool or ask the user a concise clarification question."),
                     "validation"
@@ -368,7 +379,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 continue
             }
 
-            history += assistantHistory(raw)
+            history += assistantHistory(parsedMessage)
             var shouldReplan = false
             for (parsedStep in plan.steps.take(1)) {
                 val step = parsedStep.copy(id = (planned.size + 1).toString())
