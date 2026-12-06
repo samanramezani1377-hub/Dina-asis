@@ -260,7 +260,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 basePrompt + history.joinToString(""), conversation
             )
             inputTokens += promptTokens
-            logs.info("LFM3 نوبت $turn/$maxTurns؛ input=$promptTokens | KV system=$systemPrefixTokens | KV continuation=$continuationPrefixTokens | سقف ورودی=$inputBudget | سقف خروجی=$maxOutputTokens | presence_penalty=0.0")
+            logs.info("LFM3 نوبت $turn؛ input=$promptTokens | KV system=$systemPrefixTokens | KV continuation=$continuationPrefixTokens | سقف ورودی=$inputBudget | سقف خروجی=$maxOutputTokens | presence_penalty=0.0")
             val turnOutput = StringBuilder()
             var turnStats: NativeGenerationStats? = null
             try {
