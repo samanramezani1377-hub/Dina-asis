@@ -45,30 +45,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         )
     }
 
-    private fun isSendExplicitlyRequested(request: String): Boolean {
-        val text = request.lowercase()
-        val asks = Regex("(ارسال|بفرست|send|deliver)").containsMatchIn(text)
-        val negated = Regex("(بدون\\s*ارسال|ارسال\\s*(نکن|نمی|نشود|نشه)|نفرست|عدم\\s*ارسال|نمی\\s*خوام.*ارسال|do\\s+not\\s+send|don't\\s+send|not\\s+send)").containsMatchIn(text)
-        return asks && !negated
-    }
-
-    private fun isConfirmationExplicitlyRequested(request: String): Boolean {
-        val text = request.lowercase()
-        val asks = Regex("(تأیید|تایید|confirm)").containsMatchIn(text)
-        val negated = Regex("(بدون\\s*(تأیید|تایید)|تأیید\\s*نکن|تایید\\s*نکن|تأیید\\s*نمی|تایید\\s*نمی|تأیید\\s*نشود|تایید\\s*نشود|do\\s+not\\s+confirm|don't\\s+confirm|confirm\\s+not)").containsMatchIn(text)
-        return asks && !negated
-    }
-
-    private fun requestsInvoiceCreation(request: String): Boolean {
-        val text = request.trim().lowercase()
-        val mentionsInvoice = Regex("(فاکتور|صورتحساب|invoice)").containsMatchIn(text)
-        val createVerb = Regex("(بساز|بسازید|ساخت|ساختن|ایجاد|ثبت|صدور|صادر|تهیه|create|make|generate|issue)").containsMatchIn(text)
-        val shorthandTask = Regex("^(فاکتور|صورتحساب|invoice)(\\s|$)").containsMatchIn(text)
-        val asksForExplanation = Regex("(چیست|چیه|چطور|چگونه|توضیح|تعریف|نمونه|قالب|what is|how to|explain)").containsMatchIn(text)
-        val negated = Regex("(فاکتور.*(نساز|ایجاد نکن)|صورتحساب.*(نساز|ایجاد نکن)|don't create.*invoice|do not create.*invoice)").containsMatchIn(text)
-        return mentionsInvoice && (createVerb || shorthandTask) && !asksForExplanation && !negated
-    }
-
     suspend fun loadModel(file: File, contextLength: Int = 8192) = withContext(Dispatchers.IO) {
         logs.info("بررسی فایل مدل: ${file.name} | حجم=${file.length()} بایت")
         require(file.isFile && file.canRead()) { "فایل GGUF قابل خواندن نیست." }
@@ -175,23 +151,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 .put("success", result.success).put("summary", result.summary).put("data", result.data)
             if (!result.success) { failed = true; break }
         }
-        val invoiceRequest = requestsInvoiceCreation(request)
-        val createdSuccessfully = results.any {
-            it.optString("tool") == "create_invoice" && it.optBoolean("success", false)
-        }
-        val confirmedSuccessfully = results.any {
-            it.optString("tool") == "confirm_invoice" && it.optBoolean("success", false)
-        }
-        val sentSuccessfully = results.any {
-            it.optString("tool") == "send_invoice" && it.optBoolean("success", false)
-        }
-        val status = when {
-            failed -> "FAILED"
-            invoiceRequest && !createdSuccessfully -> "FAILED"
-            isConfirmationExplicitlyRequested(request) && !confirmedSuccessfully -> "FAILED"
-            isSendExplicitlyRequested(request) && !sentSuccessfully -> "FAILED"
-            else -> "COMPLETED"
-        }
+        // Task meaning and requested completion are decided by the model, not inferred by the app.
+        val status = if (failed) "FAILED" else "COMPLETED"
         logs.info("پردازش درخواست پایان یافت؛ status=$status")
         return report(request, raw, plan, results, status, performance)
     }
@@ -215,9 +176,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val planned = mutableListOf<PlannedStep>()
         val executed = mutableListOf<JSONObject>()
         val tools = SimulatedAccountingTools()
-        val explicitlyRequestsSend = isSendExplicitlyRequested(request)
-        val invoiceRequested = requestsInvoiceCreation(request)
-        val explicitlyRequestsConfirmation = isConfirmationExplicitlyRequested(request)
         val attempted = mutableMapOf<String, ToolResult>()
         var toolStateVersion = 0
         var inputTokens = 0
@@ -361,14 +319,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             if (plan.finalAnswer != null) {
                 candidateFinalAnswer = plan.finalAnswer
                 finalReviewAttempts++
-                var review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed, tools,
-                    userRequestedConfirmation = explicitlyRequestsConfirmation, userRequestedSend = explicitlyRequestsSend,
-                    invoiceCreationRequested = invoiceRequested)
+                var review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed, tools)
                 while (review.optString("decision") == "REVIEW_ERROR" && finalReviewAttempts < 3) {
                     finalReviewAttempts++
-                    review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed, tools,
-                        userRequestedConfirmation = explicitlyRequestsConfirmation, userRequestedSend = explicitlyRequestsSend,
-                        invoiceCreationRequested = invoiceRequested)
+                    review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed, tools)
                 }
                 finalReview = review
                 if (review.optString("decision") == "REVIEW_ERROR") {
@@ -421,28 +375,18 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 var confirmationApproval: JSONObject? = null
                 if (step.tool == "confirm_invoice") {
                     preConfirmationReviewAttempts++
-                    var gate = if (!explicitlyRequestsConfirmation) JSONObject()
-                        .put("decision", "REJECT").put("execution_consistent", false).put("confirmation_allowed", false)
-                        .put("corrected_final_answer", "")
-                        .put("issues", JSONArray().put("کاربر صریحاً درخواست تأیید فاکتور نداده است."))
-                        .put("reason", "ساخت فاکتور به معنی اجازه تأیید نیست.")
-                        .put("detailed_analysis", "درخواست فقط ساخت فاکتور را مجاز می‌کند. تأیید و ارسال عملیات جداگانه‌اند و نباید از درخواست ساخت استنباط شوند.")
-                        .put("evidence_checked", JSONArray().put("درخواست اصلی").put("سیاست مجوز عملیات"))
-                        .put("retry_instruction", "فراخوانی confirm_invoice را حذف کن؛ پیش‌نویس DRAFT_SIMULATED را حفظ و همان را در پاسخ نهایی گزارش کن.")
-                        .put("approved_invoice_id", "").put("approved_customer_name", "").put("approved_product_name", "")
-                        .put("approved_quantity", "").put("approved_total_toman", "").put("review_stage", "PRE_CONFIRMATION")
-                    else reviewFinalResult(request, "", "PENDING_CONFIRMATION", planned, executed, tools, "PRE_CONFIRMATION",
-                        userRequestedConfirmation = true, userRequestedSend = explicitlyRequestsSend,
-                        invoiceCreationRequested = invoiceRequested)
+                    var gate = reviewFinalResult(
+                        request, "", "PENDING_CONFIRMATION", planned, executed, tools, "PRE_CONFIRMATION"
+                    )
                     while (gate.optString("decision") == "REVIEW_ERROR" && preConfirmationReviewAttempts < 3) {
                         logs.warn("بازبینی پیش از تأیید به علت خطای فنی؛ تلاش مجدد ${preConfirmationReviewAttempts + 1}/3")
                         preConfirmationReviewAttempts++
-                        gate = reviewFinalResult(request, "", "PENDING_CONFIRMATION", planned, executed, tools, "PRE_CONFIRMATION",
-                            userRequestedConfirmation = true, userRequestedSend = explicitlyRequestsSend,
-                            invoiceCreationRequested = invoiceRequested)
+                        gate = reviewFinalResult(
+                            request, "", "PENDING_CONFIRMATION", planned, executed, tools, "PRE_CONFIRMATION"
+                        )
                     }
                     finalReview = gate
-                    val gateApproved = explicitlyRequestsConfirmation && gate.optString("decision") == "APPROVE" &&
+                    val gateApproved = gate.optString("decision") == "APPROVE" &&
                         gate.optBoolean("execution_consistent", false) && gate.optBoolean("confirmation_allowed", false)
                     if (!gateApproved) {
                         history += toolResponse(ToolResult(false,
@@ -463,8 +407,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                         if (previous.success) previous
                         else ToolResult(false, "This exact call already failed while tool state was unchanged. Change its arguments or update the required state before retrying.")
                     }
-                    step.tool == "send_invoice" && !explicitlyRequestsSend ->
-                        ToolResult(false, "Sending is not permitted because the user did not explicitly request sending.")
                     else -> {
                         logs.info("اجرای ابزار LFM3: ${step.tool} | arguments=${step.arguments}")
                         tools.execute(step, confirmationApproval).also { result ->
@@ -600,40 +542,28 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     private suspend fun reviewFinalResult(
         request: String, candidateAnswer: String, executionStatus: String,
         planned: List<PlannedStep>, executed: List<JSONObject>, tools: SimulatedAccountingTools,
-        reviewStage: String = "FINAL_RESULT",
-        userRequestedConfirmation: Boolean = false, userRequestedSend: Boolean = false,
-        invoiceCreationRequested: Boolean = false
+        reviewStage: String = "FINAL_RESULT"
     ): JSONObject {
         val evidence = JSONObject()
             .put("original_user_request", request).put("candidate_final_answer", candidateAnswer)
             .put("execution_status", executionStatus).put("review_stage", reviewStage)
-            .put("user_requested_confirmation", userRequestedConfirmation)
-            .put("user_requested_send", userRequestedSend).put("invoice_creation_requested", invoiceCreationRequested)
-            .put("required_invoice_status", when {
-                reviewStage == "PRE_CONFIRMATION" -> "DRAFT_SIMULATED"
-                userRequestedSend -> "SENT_SIMULATED"
-                userRequestedConfirmation -> "CONFIRMED_SIMULATED"
-                invoiceCreationRequested -> "DRAFT_SIMULATED"
-                else -> "NO_INVOICE_STATUS_REQUIREMENT"
-            })
             .put("current_invoice", tools.currentInvoiceSnapshot() ?: JSONObject.NULL)
             .put("planned_steps", JSONArray(planned.map { JSONObject().put("id",it.id).put("tool",it.tool).put("arguments",it.arguments) }))
             .put("executed_steps", JSONArray(executed))
             .put("simulation_only", true).put("real_accounting_system_touched", false)
         val prompt = buildString {
             append("<|startoftext|><|im_start|>system\n")
-            append("""You are a rigorous accounting execution reviewer. This is a fresh stateless review. Use ONLY the evidence JSON. You cannot call tools or invent facts.
-This must be a detailed, useful review report, NOT a bare verdict. Write every human-readable field in clear Persian. Be explicit, explain comparisons and name exact values and tool records.
-The booleans user_requested_confirmation, user_requested_send and invoice_creation_requested are authoritative application facts; never reinterpret them. A create-only request is complete at DRAFT_SIMULATED. Never demand confirmation, sending or payment unless its corresponding boolean is true. Do not infer confirmation from "create/make/prepare/issue".
+            append("""You are an independent accounting execution reviewer. This is a fresh stateless review. Use ONLY the evidence JSON; do not invent facts or rely on application-generated interpretations of user intent.
+Interpret the original_user_request yourself in its full context and language. Decide what the user asked the agent to do, including whether any action was requested, forbidden, optional, or merely discussed. Do not assume that a tool call proves authorization. Do not assume that an action is required merely because it is available. The model's planned and executed actions are evidence to compare against the original request, not instructions to approve them.
+Check whether the executed actions satisfy the user's actual request without adding unrequested actions. A draft, confirmation, and sending are distinct states; determine which state the user actually requested from the original text, not from fixed application flags or a presumed workflow.
 Never reject an amount merely because it looks high or unusual. Only flag it if it conflicts with the original request, actual tool evidence, arithmetic, currency scale or an explicit trusted reference. Never invent market prices.
-Compare customer, full product/model, quantity, unit price, total, currency, invoice id and status. Recalculate quantity × unit price. Planned calls are not proof; inspect executed_steps and current_invoice.
-PRE_CONFIRMATION: approve only when user_requested_confirmation=true, current_invoice exists in DRAFT_SIMULATED, and all values match evidence. Otherwise reject and confirmation_allowed=false. If approved, set confirmation_allowed=true and copy exact invoice id/customer/product/quantity/total into approved_* fields. The app checks them again before execution. corrected_final_answer must be empty.
-FINAL_RESULT: verify required_invoice_status. DRAFT_SIMULATED is sufficient for create-only requests. Check candidate answer describes simulated actions only, never real-world completion.
+Compare customer, full product/model, quantity, unit price, total, currency, invoice id and status when relevant. Recalculate quantity × unit price. Planned calls are not proof; inspect executed_steps and current_invoice.
+PRE_CONFIRMATION: independently determine from original_user_request whether the user authorized confirmation. Approve only if authorization is clear, current_invoice exists in DRAFT_SIMULATED, and all values match evidence. Otherwise reject and confirmation_allowed=false. If approved, set confirmation_allowed=true and copy exact invoice id/customer/product/quantity/total into approved_* fields. The app checks those exact evidence values again before execution. corrected_final_answer must be empty.
+FINAL_RESULT: independently compare the actions and final answer with original_user_request. Check that no requested action was omitted and no unrequested action was performed. Check that simulated actions are never described as real-world completion.
 APPROVE means execution and answer are correct; execution_consistent=true. For FINAL_RESULT, corrected_final_answer MUST contain the complete user-facing Persian answer even when no correction is needed. For PRE_CONFIRMATION it MUST be empty.
 REVISE is allowed only for FINAL_RESULT when execution is correct but only wording needs correction; execution_consistent=true and corrected_final_answer is the complete corrected Persian answer. Never use REVISE for PRE_CONFIRMATION.
-REJECT means concrete evidence mismatch, missing requested action, unsupported claim or unauthorized action; execution_consistent=false and issues lists every concrete issue.
-For REJECT, detailed_analysis must explain what user asked, what actual evidence shows, exact mismatch and why it matters. retry_instruction must give ordered actionable steps: preserve correct prior results, identify which tool/argument to change or omit, and state required status. Do not request unasked actions.
-For APPROVE, still provide detailed_analysis and evidence_checked. For REVISE, preserve correct execution.
+REJECT means concrete evidence mismatch, missing requested action, unsupported claim or action outside the user's authorization; execution_consistent=false and issues lists concrete issues.
+For REJECT, detailed_analysis must explain what user asked, what actual evidence shows, exact mismatch and why it matters. retry_instruction must give actionable steps while preserving correct prior results. Do not request actions the user did not ask for.
 Return exactly one JSON object, no Markdown. Every field is required, in this order:
 decision (APPROVE|REVISE|REJECT), execution_consistent (boolean), confirmation_allowed (boolean), corrected_final_answer (string), issues (array of strings), reason (concise Persian), detailed_analysis (thorough Persian), evidence_checked (array), retry_instruction (actionable Persian), approved_invoice_id (string), approved_customer_name (string), approved_product_name (string), approved_quantity (string), approved_total_toman (string).
 For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.""".trimIndent())
@@ -662,7 +592,7 @@ For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.
             if (decision == "APPROVE") {
                 require(parsed.optBoolean("execution_consistent"))
                 if (reviewStage == "PRE_CONFIRMATION") {
-                    require(userRequestedConfirmation && parsed.optBoolean("confirmation_allowed"))
+                    require(parsed.optBoolean("confirmation_allowed"))
                     require(listOf("approved_invoice_id","approved_customer_name","approved_product_name","approved_quantity","approved_total_toman")
                         .all { parsed.optString(it).isNotBlank() })
                 }
