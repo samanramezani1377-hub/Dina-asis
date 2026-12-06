@@ -568,6 +568,52 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         ws ::= [ \t\n\r]*
     """.trimIndent()
 
+    /** Extract a JSON object from LFM3 output while ignoring its optional thinking/channel wrappers. */
+    private fun extractReviewerJson(raw: String): JSONObject {
+        var source = raw.substringBefore("<|im_end|>").trim()
+        // LFM3 may emit a free-form <think> section before the requested JSON.
+        source = Regex("<think\\b[^>]*>.*?</think>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .replace(source, " ")
+        source = source.replace(Regex("<\\|(?:startoftext|im_start|im_end|endoftext|channel)\\|>"), " ")
+            .replace(Regex("<\\|[^>]+\\|>"), " ").trim()
+
+        // Scan balanced objects instead of using a greedy regex: braces inside strings/reasoning
+        // must not truncate or corrupt the JSON candidate.
+        var lastError: Throwable? = null
+        for (start in source.indices) {
+            if (source[start] != '{') continue
+            var depth = 0
+            var inString = false
+            var escaped = false
+            for (index in start until source.length) {
+                val ch = source[index]
+                if (inString) {
+                    if (escaped) escaped = false
+                    else if (ch == '\\\\') escaped = true
+                    else if (ch == '"') inString = false
+                    continue
+                }
+                when (ch) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) {
+                            val candidate = source.substring(start, index + 1)
+                            try { return JSONObject(candidate) }
+                            catch (t: Throwable) { lastError = t; break }
+                        }
+                    }
+                }
+            }
+        }
+        val preview = source.take(240).replace("\\n", " ")
+        throw IllegalArgumentException(
+            "Reviewer output did not contain a valid JSON object; chars=${raw.length}; preview=$preview",
+            lastError
+        )
+    }
+
     private suspend fun reviewFinalResult(
         request: String, candidateAnswer: String, executionStatus: String,
         planned: List<PlannedStep>, executed: List<JSONObject>, tools: SimulatedAccountingTools,
@@ -636,7 +682,7 @@ For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.
             }
             stats?.let { logActualKvCache("Reviewer $reviewStage", it) }
             val text = raw.toString()
-            val parsed = JSONObject(text.trim().substringBefore("<|im_end|>").trim())
+            val parsed = extractReviewerJson(text)
             val decision = parsed.optString("decision").uppercase()
             require(decision in setOf("APPROVE","REVISE","REJECT"))
             require(parsed.has("execution_consistent") && parsed.has("confirmation_allowed"))
