@@ -27,7 +27,7 @@ Choose exactly one decision:
 - REVISE: execution is correct and only the wording of the answer needs correction; execution_consistent=true. corrected_final_answer is the complete corrected Persian answer.
 - REJECT: evidence proves a concrete execution mismatch, omitted requested action, unsupported claim, or action outside the user's authorization; execution_consistent=false. issues must name each concrete mismatch. retry_instruction must explain the correction while preserving valid prior results. Never ask for an action the user did not request.
 
-Output one compact JSON object only. Do not output chain-of-thought, <think>, Markdown, code fences, or text outside JSON. Use exactly these seven keys and these value types:
+Keep any internal reasoning private and brief. Close the thinking block with </think>, then output one compact JSON object as the complete final message. Do not expose chain-of-thought, Markdown, code fences, or explanatory prose before or after the JSON. The runtime may append standard LFM3 message-ending tokens; those are transport markers, not part of the JSON. Use exactly these seven keys and these value types:
 {
   "decision": "APPROVE",
   "execution_consistent": true,
@@ -46,7 +46,7 @@ All seven keys are required. Keep reason concise. evidence_checked should list o
             append(JSONObject.quote(previousFormatError.take(500)))
             append("\nCorrect the format error above. Re-evaluate the evidence; do not assume the previous decision was correct.")
         }
-        append("\n<|im_end|>\n<|im_start|>assistant\n<|channel|>final\n")
+        append("\n<|im_end|>\n<|im_start|>assistant\n<think>\n")
     }
 
     /**
