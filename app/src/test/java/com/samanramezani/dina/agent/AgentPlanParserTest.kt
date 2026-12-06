@@ -81,6 +81,26 @@ class AgentPlanParserTest {
         assertEquals("فاکتور آزمایشی آماده شد.", plan.finalAnswer)
     }
 
+    @Test fun optionalFollowUpQuestionDoesNotTurnACompletedAnswerIntoClarification() {
+        val plan = AgentPlanParser.parse("reasoning</think>\\n\\nفاکتور آزمایشی با مبلغ ۶۱٬۸۰۰٬۰۰۰ تومان آماده شد.\\nآیا می‌خواهید آن را تأیید کنم؟")
+        assertFalse(plan.needsClarification)
+        assertTrue(plan.finalAnswer!!.contains("آیا می‌خواهید"))
+    }
+
+    @Test fun directMissingInformationQuestionRemainsClarification() {
+        val plan = AgentPlanParser.parse("reasoning</think>\\n\\nنام مشتری چیست؟")
+        assertTrue(plan.needsClarification)
+        assertEquals("نام مشتری چیست؟", plan.questions.single())
+    }
+
+    @Test fun Lfm3CanLimitExecutionToTheFirstToolCallAndReplanAfterItsResult() {
+        val raw = "<tool_call><function=find_customer><parameter=name>اول</parameter></function></tool_call>" +
+            "<tool_call><function=find_product><parameter=name>دوم</parameter></function></tool_call>"
+        val plan = AgentPlanParser.parse(raw, maxToolCalls = 1)
+        assertEquals(1, plan.steps.size)
+        assertEquals("find_customer", plan.steps.single().tool)
+    }
+
     @Test fun allowsCalculateTotalWithoutOverrides() {
         val plan = AgentPlanParser.parse("<tool_call><function=calculate_total>\n</function></tool_call>")
         assertEquals("calculate_total", plan.steps.single().tool)
