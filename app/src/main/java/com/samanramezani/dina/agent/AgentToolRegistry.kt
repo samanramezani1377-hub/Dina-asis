@@ -63,6 +63,11 @@ object AgentToolRegistry {
         return tools.joinToString("\n")
     }
 
+    /** OpenAI-compatible tool array consumed by llama.cpp's native chat-template and parser APIs. */
+    fun nativeToolsJson(): String = JSONArray().apply {
+        promptToolsJson().lineSequence().filter { it.isNotBlank() }.forEach { put(JSONObject(it)) }
+    }.toString()
+
     /** LFM3's chat template expects each tool definition as a bare function object inside <tools>. */
     fun promptToolsJsonLfm3(): String {
         val tools = specs.map { spec ->
