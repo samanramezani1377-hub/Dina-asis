@@ -9,7 +9,7 @@ import org.json.JSONObject
  */
 internal object ReviewerOutputContract {
     private val thinkBlock = Regex("<think\\b[^>]*>.*?</think>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val protocolTokens = Regex("<\\|(?:startoftext|im_start|im_end|endoftext|channel|meta_sep|meta_start)[^>]*>")
+    private val protocolTokens = Regex("<\\|(?:startoftext|im_start|im_end|endoftext|channel|meta_sep|meta_start)[^>]*>(?:assistant|user|system|tool|analysis|final)?", RegexOption.IGNORE_CASE)
     private val allowedDecisions = setOf("APPROVE", "REVISE", "REJECT")
 
     fun buildPrompt(evidence: JSONObject, previousFormatError: String? = null): String = buildString {
