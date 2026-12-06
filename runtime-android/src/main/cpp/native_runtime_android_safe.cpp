@@ -1705,6 +1705,35 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
 // Kotlin receives structured messages and remains responsible for business validation.
 #include "chat.h"
 
+// LFM3 may start generation inside an already-open <think> block. The common
+// template parser can return those literal markers as content for templates
+// whose inferred parser does not expose a separate reasoning field. Preserve
+// the reasoning separately and never pass it to the agent as user-visible text.
+static void normalize_lfm3_thinking(common_chat_msg & message) {
+    const std::string open_tag = "<think>";
+    const std::string close_tag = "</think>";
+    const size_t open = message.content.find(open_tag);
+    const size_t close = message.content.find(close_tag);
+    if (open == std::string::npos && close == std::string::npos) return;
+    if (close == std::string::npos || (open != std::string::npos && open > close)) {
+        throw std::runtime_error("LFM3 returned an incomplete or misordered thinking block");
+    }
+    if (message.content.find(open_tag, open == std::string::npos ? 0 : open + open_tag.size()) != std::string::npos ||
+        message.content.find(close_tag, close + close_tag.size()) != std::string::npos) {
+        throw std::runtime_error("LFM3 returned multiple thinking blocks that cannot be safely normalized");
+    }
+    const size_t reasoning_start = open == std::string::npos ? 0 : open + open_tag.size();
+    const std::string reasoning = message.content.substr(reasoning_start, close - reasoning_start);
+    const std::string prefix = open == std::string::npos ? std::string() : message.content.substr(0, open);
+    const std::string suffix = message.content.substr(close + close_tag.size());
+    if (!message.reasoning_content.empty() && !reasoning.empty()) message.reasoning_content += "\n";
+    message.reasoning_content += reasoning;
+    message.content = prefix + suffix;
+    append_native_trace((std::string("NATIVE_CHAT_THINKING_NORMALIZED reasoningChars=") +
+        std::to_string(reasoning.size()) + " contentChars=" +
+        std::to_string(message.content.size())).c_str());
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeChatTemplateInfo(
         JNIEnv *env, jclass) {
@@ -1807,18 +1836,20 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeParseAssistantOutput
         inputs.use_jinja = true;
         common_chat_session session(templates.get(), vocab, inputs);
         const common_chat_input tokenized = common_chat_input_tokenize(vocab, output);
-        const common_chat_msg & message = session.finish(tokenized);
-        // Never allow unparsed LFM3 protocol markup to be mistaken for ordinary final content.
+        common_chat_msg message = session.finish(tokenized);
+        normalize_lfm3_thinking(message);
+        // Tool markup must be extracted by llama.cpp into structured tool_calls;
+        // never reinterpret a failed native tool parse as ordinary assistant text.
         if (message.content.find("<tool_call") != std::string::npos ||
             message.content.find("</tool_call>") != std::string::npos ||
             message.content.find("<function=") != std::string::npos ||
             message.content.find("<parameter=") != std::string::npos) {
             throw std::runtime_error("llama.cpp chat parser did not extract the LFM3 tool call into structured tool_calls");
         }
-        if (message.content.find("<think") != std::string::npos ||
-            message.content.find("</think>") != std::string::npos) {
-            throw std::runtime_error("llama.cpp chat parser left LFM3 thinking markers inside assistant content");
-        }
+        append_native_trace((std::string("NATIVE_CHAT_PARSE_RESULT contentChars=") +
+            std::to_string(message.content.size()) + " reasoningChars=" +
+            std::to_string(message.reasoning_content.size()) + " toolCalls=" +
+            std::to_string(message.tool_calls.size())).c_str());
         return env->NewStringUTF(message.to_json_oaicompat().dump_safe().c_str());
     } catch (const std::exception & e) {
         common_json error = common_json::object();
