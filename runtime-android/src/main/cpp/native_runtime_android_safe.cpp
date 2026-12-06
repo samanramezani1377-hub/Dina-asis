@@ -922,7 +922,6 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
         jint top_k,
         jfloat top_p,
         jfloat min_p,
-        jstring jgrammar,
         jfloat presence_penalty,
         jint cache_prefix_tokens,
         jint continuation_prefix_tokens,
@@ -935,14 +934,6 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
     if (!prompt) { checkpoint("NATIVE_GENERATE_PROMPT_UTF8_FAILED"); return 3; }
     const std::string prompt_text(prompt);
     env->ReleaseStringUTFChars(jprompt, prompt);
-    std::string grammar_text;
-    if (jgrammar) {
-        const char * grammar_chars = env->GetStringUTFChars(jgrammar, nullptr);
-        if (grammar_chars) {
-            grammar_text.assign(grammar_chars);
-            env->ReleaseStringUTFChars(jgrammar, grammar_chars);
-        }
-    }
     const float safe_presence_penalty = std::clamp((float) presence_penalty, 0.0f, 2.0f);
     g_stop.store(false, std::memory_order_relaxed);
 
@@ -954,7 +945,7 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
     const llama_vocab * vocab = llama_model_get_vocab(g_model);
     if (!vocab) { checkpoint("NATIVE_GENERATE_VOCAB_MISSING"); return 4; }
     const int n_prompt = -llama_tokenize(vocab, prompt_text.c_str(), prompt_text.size(), nullptr, 0, true, true);
-    if (g_spec && grammar_text.empty()) {
+    if (g_spec) {
         jclass spec_listener_class = env->GetObjectClass(listener);
         jmethodID spec_on_token = spec_listener_class ? env->GetMethodID(spec_listener_class, "onToken", "(Ljava/lang/String;)V") : nullptr;
         if (spec_on_token) {
@@ -1001,22 +992,6 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
     const int k = std::max(0, (int) top_k);
     const float p = std::clamp((float) top_p, 0.0f, 1.0f);
     const float mp = std::clamp((float) min_p, 0.0f, 1.0f);
-    if (!grammar_text.empty()) {
-        llama_sampler * grammar_sampler = llama_sampler_init_grammar(vocab, grammar_text.c_str(), "root");
-        if (!grammar_sampler) {
-            // Keep reviewer inference available when a model/runtime grammar parser
-            // rejects the supplied GBNF. Kotlin retries this request without grammar,
-            // then validates the complete JSON structure before accepting any review.
-            append_native_trace((std::string("NATIVE_GENERATE_GRAMMAR_INIT_FAILED grammarBytes=") +
-                std::to_string(grammar_text.size()) +
-                " fallback=KOTLIN_UNCONSTRAINED_RETRY").c_str());
-            checkpoint("NATIVE_GENERATE_GRAMMAR_INIT_FAILED");
-            llama_sampler_free(sampler);
-            return 13;
-        }
-        llama_sampler_chain_add(sampler, grammar_sampler);
-        append_native_trace("NATIVE_GENERATION_GRAMMAR_ENABLED");
-    }
     if (temp <= 0.0f) {
         llama_sampler_chain_add(sampler, llama_sampler_init_greedy());
     } else {
