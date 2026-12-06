@@ -82,7 +82,7 @@ class AgentPlanParserTest {
     }
 
     @Test fun optionalFollowUpQuestionDoesNotTurnACompletedAnswerIntoClarification() {
-        val plan = AgentPlanParser.parse("reasoning</think>\n\nفاکتور آزمایشی با مبلغ ۶۱٬۸۰۰٬۰۰۰ تومان آماده شد.\\nآیا می‌خواهید آن را تأیید کنم؟")
+        val plan = AgentPlanParser.parse("reasoning</think>\n\nفاکتور آزمایشی با مبلغ ۶۱٬۸۰۰٬۰۰۰ تومان آماده شد.\nآیا می‌خواهید آن را تأیید کنم؟")
         assertFalse(plan.needsClarification)
         assertTrue(plan.finalAnswer!!.contains("آیا می‌خواهید"))
     }
@@ -106,9 +106,13 @@ class AgentPlanParserTest {
         assertEquals("calculate_total", plan.steps.single().tool)
     }
 
-    @Test(expected = IllegalStateException::class)
-    fun rejectsMissingRequiredProductParameters() {
-        AgentPlanParser.parse("<tool_call><function=find_product><parameter=name>سرویس خواب</parameter></function></tool_call>")
+    @Test fun allowsProductLookupBeforeQuantityAndPriceAreKnown() {
+        val step = AgentPlanParser.parse(
+            "<tool_call><function=find_product><parameter=name>سرویس خواب</parameter></function></tool_call>"
+        ).steps.single()
+        assertEquals("سرویس خواب", step.arguments.getString("name"))
+        assertFalse(step.arguments.has("quantity"))
+        assertFalse(step.arguments.has("unit_price_toman"))
     }
 
     @Test fun exposesLfm3ToolDefinitionsInTheExpectedBareFunctionShape() {
