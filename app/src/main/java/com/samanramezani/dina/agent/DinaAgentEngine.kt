@@ -201,13 +201,13 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val maxTurns = 16
         var turn = 0
 
-        fun toolResponse(result: ToolResult, tool: String): NativeChatMessage {
+        fun toolResponse(result: ToolResult, tool: String, toolCallId: String? = null): NativeChatMessage {
             val payload = JSONObject()
                 .put("tool", tool)
                 .put("success", result.success)
                 .put("summary", result.summary)
                 .put("data", result.data)
-            return NativeChatMessage(role = "tool", name = tool,
+            return NativeChatMessage(role = "tool", name = tool, toolCallId = toolCallId,
                 content = "<tool_response>\n$payload\n</tool_response>")
         }
 
@@ -393,7 +393,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     .put("summary", result.summary)
                     // Snapshot tool evidence at execution time; invoice objects mutate on later state transitions.
                     .put("data", JSONObject(result.data.toString()))
-                history += toolResponse(result, step.tool)
+                history += toolResponse(result, step.tool, parsedMessage.toolCalls.firstOrNull()?.id)
 
                 if (result.success) {
                     logs.info("ابزار ${step.tool} موفق: ${result.summary}")
