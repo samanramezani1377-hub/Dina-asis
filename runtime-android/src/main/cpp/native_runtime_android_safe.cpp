@@ -1838,6 +1838,10 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeParseAssistantOutput
         const common_chat_input tokenized = common_chat_input_tokenize(vocab, output);
         common_chat_msg message = session.finish(tokenized);
         normalize_lfm3_thinking(message);
+        if (message.content.find("<think") != std::string::npos ||
+            message.content.find("</think>") != std::string::npos) {
+            throw std::runtime_error("LFM3 thinking markers could not be separated safely from assistant content");
+        }
         // Tool markup must be extracted by llama.cpp into structured tool_calls;
         // never reinterpret a failed native tool parse as ordinary assistant text.
         if (message.content.find("<tool_call") != std::string::npos ||
