@@ -120,7 +120,7 @@ class SimulatedAccountingToolsTest {
 
         val priced = tools.execute(PlannedStep(
             "3", "find_product", JSONObject().put("name", "محصولی با قیمت نامشخص")
-                .put("unit_price_toman", 125_000L)
+                .put("quantity", 1).put("unit_price_toman", 125_000L)
         ))
         assertTrue(priced.success)
         val draft = tools.execute(PlannedStep("4", "create_invoice", JSONObject()))
