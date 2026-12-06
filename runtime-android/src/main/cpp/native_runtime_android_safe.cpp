@@ -992,7 +992,11 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
     if (max_predict <= 0) { checkpoint("NATIVE_GENERATE_NO_TOKEN_CAPACITY"); return 6; }
     auto sampler_params = llama_sampler_chain_default_params();
     llama_sampler * sampler = llama_sampler_chain_init(sampler_params);
-    if (!sampler) { checkpoint("NATIVE_GENERATE_SAMPLER_INIT_FAILED"); return 7; }
+    if (!sampler) {
+        append_native_trace("NATIVE_GENERATE_SAMPLER_CHAIN_INIT_FAILED");
+        checkpoint("NATIVE_GENERATE_SAMPLER_INIT_FAILED");
+        return 7;
+    }
     const float temp = std::max(0.0f, (float) temperature);
     const int k = std::max(0, (int) top_k);
     const float p = std::clamp((float) top_p, 0.0f, 1.0f);
@@ -1000,9 +1004,15 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeGenerate(
     if (!grammar_text.empty()) {
         llama_sampler * grammar_sampler = llama_sampler_init_grammar(vocab, grammar_text.c_str(), "root");
         if (!grammar_sampler) {
-            llama_sampler_free(sampler);
+            // Keep reviewer inference available when a model/runtime grammar parser
+            // rejects the supplied GBNF. Kotlin retries this request without grammar,
+            // then validates the complete JSON structure before accepting any review.
+            append_native_trace((std::string("NATIVE_GENERATE_GRAMMAR_INIT_FAILED grammarBytes=") +
+                std::to_string(grammar_text.size()) +
+                " fallback=KOTLIN_UNCONSTRAINED_RETRY").c_str());
             checkpoint("NATIVE_GENERATE_GRAMMAR_INIT_FAILED");
-            return 7;
+            llama_sampler_free(sampler);
+            return 13;
         }
         llama_sampler_chain_add(sampler, grammar_sampler);
         append_native_trace("NATIVE_GENERATION_GRAMMAR_ENABLED");
