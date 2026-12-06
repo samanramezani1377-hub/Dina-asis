@@ -146,8 +146,16 @@ object NativeLlamaCpp {
         }
         val worker = launch {
             val result = nativeGenerate(prompt, maxTokens, temperature, topK, topP, minP, grammar.orEmpty(), presencePenalty, cachePrefixTokens, continuationPrefixTokens, listener)
-            if (result == 0 || result == 9) close()
-            else close(IllegalStateException("llama.cpp generation failed: code=$result"))
+            if (result == 0 || result == 9) {
+                close()
+            } else {
+                val detail = when (result) {
+                    7 -> "sampler chain initialization failed"
+                    13 -> "grammar sampler initialization failed"
+                    else -> "native generation failed"
+                }
+                close(IllegalStateException("llama.cpp $detail: code=$result"))
+            }
         }
         awaitClose {
             if (!worker.isCompleted) {
