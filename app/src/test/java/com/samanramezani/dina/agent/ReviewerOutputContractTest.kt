@@ -71,7 +71,7 @@ class ReviewerOutputContractTest {
             ReviewerOutputContract.parseAndValidate(valid() + "\nThe answer is approved.")
             fail("Natural-language commentary after JSON must be rejected")
         } catch (e: IllegalArgumentException) {
-            assertTrue(e.message!!.contains("outside"))
+            assertTrue(e.message!!.contains("exactly one JSON object"))
         }
     }
 
