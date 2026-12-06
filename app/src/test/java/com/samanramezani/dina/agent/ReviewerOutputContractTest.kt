@@ -24,19 +24,17 @@ class ReviewerOutputContractTest {
         assertEquals("REJECT", ReviewerOutputContract.parseAndValidate(valid("REJECT")).getString("decision"))
     }
 
-    @Test fun extractsJsonAfterClosedThinkAndChatMlEndMarker() {
-        val raw = "<|im_start|>assistant\n<think>تحلیل داخلی طولانی</think><|channel|>final\n" +
-            valid() + "<|im_end|>"
-        assertEquals("APPROVE", ReviewerOutputContract.parseAndValidate(raw).getString("decision"))
+    @Test fun validatesContentReturnedByNativeMessageParser() {
+        assertEquals("APPROVE", ReviewerOutputContract.parseAndValidate(valid()).getString("decision"))
     }
 
-    @Test fun rejectsUnclosedThinkBlock() {
-        val raw = "<think>تحلیل طولانی و ناقص\n" + valid()
+    @Test fun rejectsTransportMarkersWhenPassedAsAssistantContent() {
+        val raw = "<|im_start|>assistant\\n" + valid() + "<|im_end|>"
         try {
             ReviewerOutputContract.parseAndValidate(raw)
-            fail("Expected unclosed think block to be rejected")
+            fail("Transport markers must be removed by the native parser, not Kotlin")
         } catch (e: IllegalArgumentException) {
-            assertTrue(e.message!!.contains("unclosed"))
+            assertTrue(e.message!!.contains("exactly one JSON object"))
         }
     }
 
@@ -58,9 +56,14 @@ class ReviewerOutputContractTest {
         }
     }
 
-    @Test fun acceptsObservedLfm3ClosingProtocolEnvelope() {
+    @Test fun rejectsLfm3TransportEnvelopeInTheJsonValidator() {
         val raw = valid() + "</|channel|>final</answer>"
-        assertEquals("APPROVE", ReviewerOutputContract.parseAndValidate(raw).getString("decision"))
+        try {
+            ReviewerOutputContract.parseAndValidate(raw)
+            fail("Native parser must remove transport envelope before JSON validation")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("exactly one JSON object"))
+        }
     }
 
     @Test fun rejectsNaturalLanguageAfterJson() {
@@ -113,19 +116,20 @@ class ReviewerOutputContractTest {
         }
     }
 
-    @Test fun promptUsesNativeLfm3ThinkingPrefixAndCompactSevenFieldContract() {
-        val prompt = ReviewerOutputContract.buildPrompt(JSONObject().put("original_user_request", "فاکتور بساز"))
-        assertTrue(prompt.endsWith("<|im_start|>assistant\n<think>\n"))
-        assertTrue(prompt.contains("Close the thinking block with </think>"))
-        assertTrue(prompt.contains("\"decision\": \"APPROVE\""))
-        assertFalse(prompt.contains("confirmation_allowed"))
-        assertFalse(prompt.contains("approved_invoice_id"))
-        assertFalse(prompt.contains("detailed_analysis"))
+    @Test fun reviewerPromptUsesTypedMessagesAndSevenFieldContractWithoutTransportTokens() {
+        val messages = ReviewerOutputContract.buildMessages(JSONObject().put("original_user_request", "فاکتور بساز"))
+        assertEquals(listOf("system", "user"), messages.map { it.role })
+        assertFalse(messages.first().content.contains("<|im_start|>"))
+        assertFalse(messages.first().content.contains("</think>"))
+        assertTrue(messages.first().content.contains("\"decision\": \"APPROVE\""))
+        assertFalse(messages.first().content.contains("confirmation_allowed"))
+        assertFalse(messages.first().content.contains("approved_invoice_id"))
+        assertFalse(messages.first().content.contains("detailed_analysis"))
     }
 
     @Test fun retryPromptIncludesPreviousFormatErrorWithoutAssumingPriorDecision() {
-        val prompt = ReviewerOutputContract.buildPrompt(JSONObject().put("original_user_request", "فاکتور بساز"), "JSON incomplete")
-        assertTrue(prompt.contains("PREVIOUS_OUTPUT_FORMAT_ERROR"))
-        assertTrue(prompt.contains("do not assume the previous decision was correct"))
+        val messages = ReviewerOutputContract.buildMessages(JSONObject().put("original_user_request", "فاکتور بساز"), "JSON incomplete")
+        assertTrue(messages.last().content.contains("PREVIOUS_OUTPUT_FORMAT_ERROR"))
+        assertTrue(messages.last().content.contains("do not assume the previous decision was correct"))
     }
 }
