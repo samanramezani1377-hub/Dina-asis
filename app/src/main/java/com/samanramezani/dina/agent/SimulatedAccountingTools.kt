@@ -35,32 +35,36 @@ class SimulatedAccountingTools {
         val name = args.optString("name").trim()
         if (name.isBlank()) return ToolResult(false, "نام محصول مشخص نشده است.")
         val sameProduct = product?.optString("name") == name
-        val quantity = if (args.has("quantity") && !args.isNull("quantity")) args.optInt("quantity")
-            else if (sameProduct) product?.optInt("quantity", 1) ?: 1 else 1
+        val hasRequestedQuantity = args.has("quantity") && !args.isNull("quantity")
+        val requestedQuantity = if (hasRequestedQuantity) args.optInt("quantity", 0) else 0
+        val quantity = if (hasRequestedQuantity) requestedQuantity
+            else if (sameProduct) product?.optInt("quantity", 0) ?: 0 else 0
         val hasRequestedPrice = args.has("unit_price_toman") && !args.isNull("unit_price_toman")
         val requestedPrice = if (hasRequestedPrice) args.optLong("unit_price_toman", 0L) else 0L
-        if (quantity <= 0 || (hasRequestedPrice && requestedPrice <= 0L)) {
+        if ((hasRequestedQuantity && requestedQuantity <= 0) || (hasRequestedPrice && requestedPrice <= 0L)) {
             return ToolResult(false, "تعداد یا قیمت واحد محصول معتبر نیست.")
         }
         val existingPrice = if (sameProduct) product?.optLong("unit_price_toman", 0L) ?: 0L else 0L
         val unitPrice = if (hasRequestedPrice) requestedPrice else existingPrice
-        val changed = !sameProduct || product?.optInt("quantity", 1) != quantity ||
+        val existingQuantity = if (sameProduct) product?.optInt("quantity", 0) ?: 0 else 0
+        val changed = !sameProduct || (hasRequestedQuantity && existingQuantity != quantity) ||
             (hasRequestedPrice && existingPrice != requestedPrice)
         if (changed) invoice = null
-        val selected = JSONObject().put("id", "TEST-PRODUCT-A").put("name", name)
-            .put("quantity", quantity).put("record_type", "MOCK")
+        val selected = JSONObject().put("id", "TEST-PRODUCT-A").put("name", name).put("record_type", "MOCK")
+        if (quantity > 0) selected.put("quantity", quantity)
         if (unitPrice > 0L) selected.put("unit_price_toman", unitPrice)
         product = selected
+        val quantityText = if (quantity > 0) " × $quantity" else "؛ تعداد هنوز مشخص نشده است"
         val priceText = if (unitPrice > 0L) "؛ هر واحد $unitPrice تومان" else "؛ قیمت واحد هنوز مشخص نشده است"
-        return ToolResult(true, "محصول آزمایشی انتخاب شد: $name × $quantity$priceText", JSONObject(selected.toString()))
+        return ToolResult(true, "محصول آزمایشی انتخاب شد: $name$quantityText$priceText", JSONObject(selected.toString()))
     }
 
     private fun calculateTotal(args: JSONObject): ToolResult {
         val current = product ?: return ToolResult(false, "ابتدا محصول باید پیدا شود.")
-        val quantity = args.optInt("quantity", current.optInt("quantity", 1))
+        val quantity = args.optInt("quantity", current.optInt("quantity", 0))
         val unit = args.optLong("unit_price_toman", current.optLong("unit_price_toman", 0L))
         if (quantity <= 0 || unit <= 0L) return ToolResult(false, "تعداد یا قیمت برای محاسبه معتبر نیست.")
-        val changed = current.optInt("quantity", 1) != quantity || current.optLong("unit_price_toman", 0L) != unit
+        val changed = current.optInt("quantity", 0) != quantity || current.optLong("unit_price_toman", 0L) != unit
         val total = try {
             Math.multiplyExact(quantity.toLong(), unit)
         } catch (_: ArithmeticException) {
@@ -75,8 +79,13 @@ class SimulatedAccountingTools {
     private fun createInvoice(): ToolResult {
         val c = customer ?: return ToolResult(false, "مشتری آزمایشی پیدا نشده است.")
         val p = product ?: return ToolResult(false, "محصول آزمایشی پیدا نشده است.")
+        val quantity = p.optLong("quantity", 0L)
+        val unitPrice = p.optLong("unit_price_toman", 0L)
+        if (quantity <= 0L || unitPrice <= 0L) {
+            return ToolResult(false, "برای ساخت فاکتور، تعداد و قیمت واحد معتبر محصول باید مشخص باشند.")
+        }
         val total = try {
-            Math.multiplyExact(p.optLong("quantity", 1), p.optLong("unit_price_toman", 0L))
+            Math.multiplyExact(quantity, unitPrice)
         } catch (_: ArithmeticException) {
             return ToolResult(false, "مبلغ فاکتور از محدوده عددی قابل پشتیبانی بیشتر است.")
         }
@@ -106,7 +115,7 @@ class SimulatedAccountingTools {
         val matches = approval.optString("approved_invoice_id") == inv.optString("invoice_id") &&
             approval.optString("approved_customer_name") == currentCustomer &&
             approval.optString("approved_product_name") == currentProduct?.optString("name").orEmpty() &&
-            approval.optString("approved_quantity") == currentProduct?.optInt("quantity", 1).toString() &&
+            approval.optString("approved_quantity") == currentProduct?.optInt("quantity", 0).toString() &&
             approval.optString("approved_total_toman") == inv.optLong("total_toman", -1L).toString()
         if (!matches) return ToolResult(false, "مجوز بازبین با شناسه یا اطلاعات فاکتور فعلی تطابق ندارد؛ تأیید مسدود شد.")
         if (inv.optString("status") != "DRAFT_SIMULATED") {
