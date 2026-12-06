@@ -30,7 +30,7 @@ import java.util.Locale
 
 @Composable
 fun DinaAgentScreen(context: Context) {
-    val logs = remember { AgentLogStore(context) }
+    val logs = remember { AgentLogStore() }
     val engine = remember { DinaAgentEngine(logs) }
     val queue = remember { AgentTaskQueue(context, engine, logs).also { it.restore() } }
     val tasks by queue.tasks.collectAsState()
@@ -187,10 +187,10 @@ private fun AgentLogsScreen(logs: AgentLogStore, onBack: () -> Unit) {
             Text("لاگ زنده اجرا", style = MaterialTheme.typography.h6)
             TextButton(onClick = onBack) { Text("بازگشت") }
         }
-        Text("لاگ‌ها روی حافظه داخلی ذخیره می‌شوند و پس از بسته‌شدن برنامه باقی می‌مانند.", style = MaterialTheme.typography.caption)
+        Text("جدیدترین رویداد در ابتدای فهرست نمایش داده می‌شود.", style = MaterialTheme.typography.caption)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
-                copyToClipboard(context, "Dina diagnostics bundle", logs.copyText())
+                copyToClipboard(context, "Dina execution logs", logs.copyText())
                 copied = true
             }, enabled = entries.isNotEmpty()) { Text("کپی همه لاگ‌ها") }
             TextButton(onClick = { copied = false }) { Text("تعداد: ${entries.size}") }
