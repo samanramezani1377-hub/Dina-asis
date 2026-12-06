@@ -27,6 +27,101 @@ data class NativeGenerationStats(
     val cacheHit: Boolean
 )
 
+
+/** A chat message passed to llama.cpp's model-owned chat template. */
+data class NativeChatToolCall(val name: String, val arguments: String)
+
+data class NativeChatMessage(
+    val role: String,
+    val content: String = "",
+    val name: String? = null,
+    val toolCallId: String? = null,
+    val reasoningContent: String? = null,
+    val toolCalls: List<NativeChatToolCall> = emptyList()
+) {
+    internal fun toJsonObject(): org.json.JSONObject {
+        val value = org.json.JSONObject().put("role", role).put("content", content)
+        name?.let { value.put("name", it) }
+        toolCallId?.let { value.put("tool_call_id", it) }
+        reasoningContent?.let { value.put("reasoning_content", it) }
+        if (toolCalls.isNotEmpty()) {
+            val calls = org.json.JSONArray()
+            toolCalls.forEach { call ->
+                calls.put(org.json.JSONObject()
+                    .put("type", "function")
+                    .put("function", org.json.JSONObject()
+                        .put("name", call.name)
+                        .put("arguments", call.arguments)))
+            }
+            value.put("tool_calls", calls)
+        }
+        return value
+    }
+}
+
+data class NativeChatTemplateInfo(
+    val available: Boolean,
+    val defaultTemplatePresent: Boolean,
+    val toolUseTemplatePresent: Boolean,
+    val templateIsExplicit: Boolean,
+    val defaultTemplate: String,
+    val toolUseTemplate: String,
+    val llamaCppRevision: String,
+    val error: String? = null
+) {
+    companion object {
+        internal fun fromJson(raw: String): NativeChatTemplateInfo {
+            val json = org.json.JSONObject(raw)
+            return NativeChatTemplateInfo(
+                available = json.optBoolean("available"),
+                defaultTemplatePresent = json.optBoolean("default_template_present"),
+                toolUseTemplatePresent = json.optBoolean("tool_use_template_present"),
+                templateIsExplicit = json.optBoolean("template_is_explicit"),
+                defaultTemplate = json.optString("default_template"),
+                toolUseTemplate = json.optString("tool_use_template"),
+                llamaCppRevision = json.optString("llama_cpp_revision"),
+                error = json.optString("error").takeIf { it.isNotBlank() }
+            )
+        }
+    }
+}
+
+data class NativeAssistantMessage(
+    val role: String,
+    val content: String,
+    val reasoningContent: String,
+    val toolCalls: List<NativeChatToolCall>
+) {
+    companion object {
+        internal fun fromJson(raw: String): NativeAssistantMessage {
+            val json = org.json.JSONObject(raw)
+            require(!json.has("error")) { json.optString("error", "Native chat parser failed") }
+            val calls = mutableListOf<NativeChatToolCall>()
+            val array = json.optJSONArray("tool_calls") ?: org.json.JSONArray()
+            for (index in 0 until array.length()) {
+                val function = array.optJSONObject(index)?.optJSONObject("function")
+                    ?: throw IllegalArgumentException("Native parser returned a malformed tool call at index $index")
+                val arguments = function.opt("arguments")
+                val argumentsText = when (arguments) {
+                    is String -> arguments
+                    null, org.json.JSONObject.NULL -> "{}"
+                    else -> arguments.toString()
+                }
+                calls += NativeChatToolCall(
+                    function.optString("name"),
+                    argumentsText
+                )
+            }
+            return NativeAssistantMessage(
+                role = json.optString("role", "assistant"),
+                content = json.optString("content"),
+                reasoningContent = json.optString("reasoning_content"),
+                toolCalls = calls
+            )
+        }
+    }
+}
+
 object NativeLlamaCpp {
     private const val TAG = "AIChatRuntime"
     private const val PREFLIGHT_FILE = "ai-chat-model-preflight.txt"
@@ -138,6 +233,32 @@ object NativeLlamaCpp {
         }
     }
 
+
+    /** Actual template metadata read from the currently loaded GGUF. */
+    fun chatTemplateInfo(): NativeChatTemplateInfo =
+        NativeChatTemplateInfo.fromJson(nativeChatTemplateInfo())
+
+    /** Format typed messages using the active GGUF chat template, not hand-built markers. */
+    fun formatChat(messages: List<NativeChatMessage>, addAssistant: Boolean = true): String {
+        require(messages.isNotEmpty()) { "At least one chat message is required." }
+        val payload = org.json.JSONArray().apply {
+            messages.forEach { put(it.toJsonObject()) }
+        }.toString()
+        val formatted = nativeFormatChat(payload, addAssistant)
+        if (formatted.isBlank()) throw IllegalStateException("Native chat template returned an empty prompt.")
+        if (formatted.startsWith("{")) {
+            val error = runCatching { org.json.JSONObject(formatted).optString("error") }.getOrNull()
+            if (!error.isNullOrBlank()) throw IllegalStateException("Native chat template failed: $error")
+        }
+        return formatted
+    }
+
+    /** Parse a complete assistant turn through llama.cpp's common_chat_session parser. */
+    fun parseAssistantOutput(raw: String): NativeAssistantMessage {
+        require(raw.isNotBlank()) { "Assistant output is empty." }
+        return NativeAssistantMessage.fromJson(nativeParseAssistantOutput(raw))
+    }
+
     fun countTokens(prompt: String): Int = nativeCountTokens(prompt)
 
     fun generate(prompt: String, maxTokens: Int, temperature: Float, topK: Int, topP: Float, minP: Float, cachePrefixTokens: Int = 0, continuationPrefixTokens: Int = 0, presencePenalty: Float = 0.0f, onStats: ((NativeGenerationStats) -> Unit)? = null): Flow<String> = callbackFlow {
@@ -209,6 +330,9 @@ object NativeLlamaCpp {
     @JvmStatic private external fun nativeInit(enableGpu: Boolean)
     @JvmStatic private external fun nativeInstallFatalHandlers()
     @JvmStatic private external fun nativeLoad(path: String, contextLength: Int, gpuLayers: Int, draftPath: String?): Int
+    @JvmStatic private external fun nativeChatTemplateInfo(): String
+    @JvmStatic private external fun nativeFormatChat(messagesJson: String, addAssistant: Boolean): String
+    @JvmStatic private external fun nativeParseAssistantOutput(output: String): String
     @JvmStatic private external fun nativeCountTokens(prompt: String): Int
     @JvmStatic private external fun nativeGenerate(prompt: String, maxTokens: Int, temperature: Float, topK: Int, topP: Float, minP: Float, presencePenalty: Float, cachePrefixTokens: Int, continuationPrefixTokens: Int, listener: TokenListener): Int
     @JvmStatic private external fun nativeStop()
