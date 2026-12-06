@@ -75,14 +75,14 @@ class AgentPlanParserTest {
         assertTrue(plan.steps.isEmpty())
     }
 
-    @Test fun parsesExplicitFinalAnswerAfterThinking() {
-        val plan = AgentPlanParser.parse("reasoning</think>\n\n<final_answer>فاکتور آزمایشی آماده شد.</final_answer>")
+    @Test fun parsesPlainLfm3FinalMessageAfterThinking() {
+        val plan = AgentPlanParser.parse("reasoning</think>\n\nفاکتور آزمایشی آماده شد.<|im_end|>")
         assertFalse(plan.needsClarification)
         assertEquals("فاکتور آزمایشی آماده شد.", plan.finalAnswer)
     }
 
     @Test fun optionalFollowUpQuestionDoesNotTurnACompletedAnswerIntoClarification() {
-        val plan = AgentPlanParser.parse("reasoning</think>\n\n<final_answer>فاکتور آزمایشی با مبلغ ۶۱٬۸۰۰٬۰۰۰ تومان آماده شد.\nآیا می‌خواهید آن را تأیید کنم؟</final_answer>")
+        val plan = AgentPlanParser.parse("reasoning</think>\n\nفاکتور آزمایشی با مبلغ ۶۱٬۸۰۰٬۰۰۰ تومان آماده شد.\nآیا می‌خواهید آن را تأیید کنم؟")
         assertFalse(plan.needsClarification)
         assertTrue(plan.finalAnswer!!.contains("آیا می‌خواهید"))
     }
