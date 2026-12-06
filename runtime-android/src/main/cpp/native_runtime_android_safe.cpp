@@ -1777,9 +1777,9 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeParseAssistantOutput(
         JNIEnv *env, jclass, jstring joutput, jstring jtools) {
     std::lock_guard<std::mutex> runtime_lock(g_native_runtime_mutex);
-    if (!g_model || !joutput) return env->NewStringUTF("{\\"error\\":\\"No model is loaded or output is null\\"}");
+    if (!g_model || !joutput) return env->NewStringUTF("{\"error\":\"No model is loaded or output is null\"}");
     const char * raw = env->GetStringUTFChars(joutput, nullptr);
-    if (!raw) return env->NewStringUTF("{\\"error\\":\\"Could not decode assistant output\\"}");
+    if (!raw) return env->NewStringUTF("{\"error\":\"Could not decode assistant output\"}");
     const std::string output(raw);
     env->ReleaseStringUTFChars(joutput, raw);
     try {
