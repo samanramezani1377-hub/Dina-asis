@@ -25,7 +25,7 @@ object AgentToolRegistry {
         Spec("find_customer", "Find a customer by the exact name supplied by the user. This lookup can be performed before or after product lookup.", linkedMapOf(
             "name" to stringField("Complete customer name in the original language and script.")
         ), listOf("name")),
-        Spec("find_product", "Find/select a product using the exact product name, quantity, and unit price in Toman. Preserve the full product name.", linkedMapOf(
+        Spec("find_product", "Select a product by its exact name. Quantity and unit price may be supplied when known or provided later; preserve the full product name.", linkedMapOf(
             "name" to stringField("Complete product name and model in the original language and script."),
             "quantity" to integerField("Optional positive number of units; omit only when the quantity is not yet known."),
             "unit_price_toman" to integerField("Optional positive unit price as an integer number of Toman; omit when the price is not yet known.")
