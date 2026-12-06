@@ -205,7 +205,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val explicitlyRequestsSend = isSendExplicitlyRequested(request)
         val invoiceRequested = requestsInvoiceCreation(request)
         val explicitlyRequestsConfirmation = isConfirmationExplicitlyRequested(request)
-        val invoiceGoalRequested = invoiceRequested || explicitlyRequestsSend || explicitlyRequestsConfirmation
         val attempted = mutableMapOf<String, ToolResult>()
         var toolStateVersion = 0
         var inputTokens = 0
@@ -240,9 +239,12 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         }
 
         fun assistantHistory(raw: String): String {
-            // LFM3 expects the assistant's thinking and XML tool-call content to remain
-            // in the same assistant turn so the next turn can preserve the tool-use trace.
-            val content = raw.trim().let { if (it.startsWith("<think>")) it else "<think>$it" }
+            // Keep only the first call in the conversational trace. Any remaining calls
+            // are reconsidered after the first real tool result.
+            val normalized = raw.trim()
+            val firstCall = Regex("<tool_call\\b.*?</tool_call>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).find(normalized)
+            val assistantTurn = if (firstCall != null) normalized.substring(0, firstCall.range.last + 1) else normalized
+            val content = assistantTurn.let { if (it.startsWith("<think>")) it else "<think>$it" }
             return "<|im_start|>assistant\n" + content + "<|im_end|>\n"
         }
 
@@ -283,8 +285,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         for (turn in 1..maxTurns) {
             val conversation = compactContextIfNeeded()
             val promptTokens = runCatching { NativeLlamaCpp.countTokens(conversation) }.getOrDefault(0).coerceAtLeast(0)
-            val maxOutputTokens = (contextLimit - promptTokens - 256).coerceAtLeast(256).coerceAtMost(3072)
-            val continuationPrefixTokens = cachedContinuationPrefixTokenCount(
+            val maxOutputTokens = (contextLimit - promptTokens - 256).coerceAtLeast(256).coerceAtMost(1536)
+            val continuationPrefixTokens = if (turn == 1) 0 else cachedContinuationPrefixTokenCount(
                 basePrompt + history.joinToString(""), conversation
             )
             inputTokens += promptTokens
@@ -327,7 +329,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             }
 
             val plan = try {
-                AgentPlanParser.parse(raw)
+                AgentPlanParser.parse(raw, maxToolCalls = 1)
             } catch (t: Throwable) {
                 parseFailures++
                 logs.error("خروجی LFM3 در نوبت $turn با قرارداد ابزارها سازگار نبود؛ فرصت اصلاح=$parseFailures", t)
@@ -338,34 +340,13 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 continue
             }
 
-            if (plan.needsClarification) {
+            if (plan.needsClarification && plan.steps.isEmpty()) {
                 clarification = plan.questions.firstOrNull() ?: "برای ادامه اطلاعات بیشتری لازم است."
-                logs.warn("LFM3 اطلاعات تکمیلی درخواست کرد.")
+                logs.warn("LFM3 اطلاعات تکمیلی درخواست کرد؛ هیچ اقدام قابل اجرایی در این پاسخ وجود نداشت.")
                 break
             }
             if (plan.finalAnswer != null) {
                 candidateFinalAnswer = plan.finalAnswer
-                val invoiceStatus = tools.currentInvoiceStatus()
-                val goalSatisfied = when {
-                    invoiceGoalRequested && explicitlyRequestsSend -> invoiceStatus == "SENT_SIMULATED"
-                    invoiceGoalRequested && explicitlyRequestsConfirmation -> invoiceStatus == "CONFIRMED_SIMULATED" || invoiceStatus == "SENT_SIMULATED"
-                    invoiceRequested -> invoiceStatus in setOf("DRAFT_SIMULATED", "CONFIRMED_SIMULATED", "SENT_SIMULATED")
-                    else -> true
-                }
-                if (!goalSatisfied) {
-                    logs.warn("LFM3 پاسخ نهایی داد اما هدف اجرایی کامل نیست؛ فرصت ادامه داده می‌شود.")
-                    history += assistantHistory(raw)
-                    val expected = when {
-                        explicitlyRequestsSend -> "SENT_SIMULATED"
-                        explicitlyRequestsConfirmation -> "CONFIRMED_SIMULATED"
-                        else -> "DRAFT_SIMULATED or a later invoice state"
-                    }
-                    history += toolResponse(
-                        ToolResult(false, "The requested goal is not complete. Current invoice status=$invoiceStatus; required status=$expected. Continue with any valid tool sequence or ask for missing information."),
-                        "goal_validation"
-                    )
-                    continue
-                }
                 finalReviewAttempts++
                 var review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed, tools,
                     userRequestedConfirmation = explicitlyRequestsConfirmation, userRequestedSend = explicitlyRequestsSend,
@@ -421,7 +402,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
 
             history += assistantHistory(raw)
             var shouldReplan = false
-            for (parsedStep in plan.steps) {
+            for (parsedStep in plan.steps.take(1)) {
                 val step = parsedStep.copy(id = (planned.size + 1).toString())
                 planned += step
                 var confirmationApproval: JSONObject? = null
@@ -690,10 +671,10 @@ For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.
         append(AgentToolRegistry.promptToolsJsonLfm3())
         append("\n</tools>\n\n")
         append("""You are Dina, a local accounting task agent. Use only the functions defined above.
-Think carefully and thoroughly before acting. Take enough reasoning time to interpret the full request, preserve entities and numeric magnitudes, compare alternatives, inspect tool results, and verify that the next action is justified. Do not truncate or rush reasoning merely to make responses shorter. Re-evaluate the complete original request after every tool result. Avoid circular repetition, but never omit a necessary verification step just to be brief.
-Do not produce progress narration before a tool call. Use the thinking block for full internal analysis. Keep externally visible tool calls, clarification questions, and final answers concise; concise output must not mean shallow reasoning.
+Reason carefully about the full request, preserve entities and numeric magnitudes, compare relevant alternatives, inspect tool results, and verify the next action. Keep reasoning concise and focused on facts that affect the decision; do not repeat the same analysis or narrate obvious steps. Re-evaluate the original request after every tool result.
+Do not produce progress narration before a tool call. Keep thinking concise, and keep tool calls, clarification questions, and final answers concise without skipping necessary checks.
 Workflows are not fixed: choose any valid sequence that achieves the request. You may use a different correct route, omit unnecessary steps, or perform independent lookups in either order. Do not call a tool merely to follow a memorized sequence.
-For a multi-step task, you may return multiple tool calls in one response when their order and inputs are already clear. If an action depends on a tool result, call the needed tool and wait for its result before deciding the dependent action. Reassess after every tool response; no fixed sequence is required.
+Return one tool_call block per assistant response. After receiving its actual result, reassess the full request and decide whether another tool is needed. This is an interaction protocol, not a prescribed workflow: choose any valid next action, or finish/ask for missing information.
 Preserve all relevant facts from the complete original user request across every turn. Keep customer and product names in their original language and script, including complete product models and variants.
 Extract quantity from the requested number of items; a clearly singular purchase means quantity 1 unless another amount is stated. Do not guess when quantity is ambiguous.
 Extract the exact price from the original request. Interpret Persian and Arabic numerals and written Persian number expressions accurately. Tool price fields use integer Toman with ASCII digits; convert an explicitly stated Rial amount to Toman using the exact 10-to-1 relation. Never guess a missing price or currency scale; ask when it is ambiguous.
