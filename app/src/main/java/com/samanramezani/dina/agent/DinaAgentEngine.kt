@@ -32,6 +32,19 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         return prefixTokens.takeIf { it > 0 && it < fullTokens } ?: 0
     }
 
+    private fun logActualKvCache(stage: String, stats: NativeGenerationStats) {
+        val newTokens = (stats.promptTokens - stats.reusedTokens).coerceAtLeast(0)
+        val hitPercent = if (stats.promptTokens > 0) stats.reusedTokens * 100.0 / stats.promptTokens else 0.0
+        logs.info(
+            "KV Cache واقعی [$stage]؛ " +
+                "total=${if (stats.cacheHit) "HIT" else "MISS"} " +
+                "reused=${stats.reusedTokens}/${stats.promptTokens} (${String.format(java.util.Locale.US, "%.1f", hitPercent)}%) " +
+                "| system=${stats.systemPrefixHitTokens}/${stats.systemPrefixRequestedTokens} " +
+                "| continuation=${stats.continuationHitTokens}/${stats.continuationRequestedTokens} " +
+                "| newPrefill=$newTokens"
+        )
+    }
+
     private fun isSendExplicitlyRequested(request: String): Boolean {
         val text = request.lowercase()
         val asks = Regex("(ارسال|بفرست|send|deliver)").containsMatchIn(text)
@@ -320,6 +333,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 generationMs += it.generationMs
                 prefillMs += it.prefillMs
                 decodeMs += it.decodeMs
+                logActualKvCache("LFM3 turn $turn", it)
                 logs.info("LFM3 نوبت $turn تمام شد؛ خروجی=${it.generatedTokens} توکن، decode=${it.decodeMs}ms")
             }
             if (raw.isBlank()) {
@@ -620,6 +634,7 @@ For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.
                     cachePrefixTokens = reviewerSystemPrefixTokens,
                     onStats = { stats = it }).collect { raw.append(it) }
             }
+            stats?.let { logActualKvCache("Reviewer $reviewStage", it) }
             val text = raw.toString()
             val parsed = JSONObject(text.trim().substringBefore("<|im_end|>").trim())
             val decision = parsed.optString("decision").uppercase()
