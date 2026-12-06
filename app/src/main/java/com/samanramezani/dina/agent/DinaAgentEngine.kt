@@ -362,7 +362,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                         .put("evidence_checked", review.optJSONArray("evidence_checked") ?: JSONArray())
                         .put("retry_instruction", review.optString("retry_instruction"))
                         .put("review_attempt", finalReviewAttempts)
-                    history += "<|im_start|>user\n<review_feedback>\n$feedback\n</review_feedback><|im_end|>\n"
+                    history += NativeChatMessage(
+                        role = "user",
+                        content = "<review_feedback>\n$feedback\n</review_feedback>"
+                    )
                     continue
                 }
                 failed = true
