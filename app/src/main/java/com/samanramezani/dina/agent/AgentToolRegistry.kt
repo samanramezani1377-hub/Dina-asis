@@ -27,9 +27,9 @@ object AgentToolRegistry {
         ), listOf("name")),
         Spec("find_product", "Find/select a product using the exact product name, quantity, and unit price in Toman. Preserve the full product name.", linkedMapOf(
             "name" to stringField("Complete product name and model in the original language and script."),
-            "quantity" to integerField("Positive number of units."),
-            "unit_price_toman" to integerField("Positive unit price as an integer number of Toman.")
-        ), listOf("name", "quantity", "unit_price_toman")),
+            "quantity" to integerField("Optional positive number of units; omit only when the quantity is not yet known."),
+            "unit_price_toman" to integerField("Optional positive unit price as an integer number of Toman; omit when the price is not yet known.")
+        ), listOf("name")),
         Spec("calculate_total", "Calculate the total for the currently selected product. Quantity and unit_price_toman are optional overrides; when omitted, use the values already stored by find_product. This calculation is useful but is not mandatory if another valid tool can safely calculate the same total.", linkedMapOf(
             "quantity" to integerField("Optional positive quantity override."),
             "unit_price_toman" to integerField("Optional positive unit price override in Toman.")
