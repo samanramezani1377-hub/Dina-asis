@@ -202,8 +202,9 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 .put("success", result.success)
                 .put("summary", result.summary)
                 .put("data", result.data)
-            // Native LFM3 history uses a normal tool-role message; the result is its content.
-            return "<|im_start|>tool\n" + payload.toString() + "<|im_end|>\n"
+            // LFM3's official chat template expects tool content inside <tool_response>.
+            return "<|im_start|>tool\n<tool_response>\n" + payload.toString() +
+                "\n</tool_response><|im_end|>\n"
         }
 
         fun assistantHistory(raw: String): String {
@@ -231,14 +232,16 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     .put("tool_history", JSONArray(executed))
                     .toString()
                 history.clear()
-                history += "<|im_start|>tool\n" + summary + "<|im_end|>\n"
+                history += "<|im_start|>tool\n<tool_response>\n" + summary +
+                    "\n</tool_response><|im_end|>\n"
                 history.addAll(recent)
                 prompt = currentConversation()
                 tokens = runCatching { NativeLlamaCpp.countTokens(prompt) }.getOrDefault(0)
                 if (tokens > inputBudget && history.size > 2) {
                     val lastTwo = history.takeLast(2)
                     history.clear()
-                    history += "<|im_start|>tool\n" + summary + "<|im_end|>\n"
+                    history += "<|im_start|>tool\n<tool_response>\n" + summary +
+                        "\n</tool_response><|im_end|>\n"
                     history.addAll(lastTwo)
                     prompt = currentConversation()
                     tokens = runCatching { NativeLlamaCpp.countTokens(prompt) }.getOrDefault(0)
