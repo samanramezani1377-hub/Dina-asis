@@ -13,7 +13,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.io.File
 
-data class NativeGenerationStats(val generatedTokens: Int, val generationMs: Long, val prefillMs: Long, val decodeMs: Long)
+data class NativeGenerationStats(
+    val generatedTokens: Int,
+    val generationMs: Long,
+    val prefillMs: Long,
+    val decodeMs: Long,
+    val promptTokens: Int,
+    val reusedTokens: Int,
+    val systemPrefixRequestedTokens: Int,
+    val systemPrefixHitTokens: Int,
+    val continuationRequestedTokens: Int,
+    val continuationHitTokens: Int,
+    val cacheHit: Boolean
+)
 
 object NativeLlamaCpp {
     private const val TAG = "AIChatRuntime"
@@ -140,8 +152,19 @@ object NativeLlamaCpp {
                     Log.e(TAG, "STREAM_TOKEN_ENQUEUE_FAILED: generated token was not queued")
                 }
             }
-            override fun onGenerationStats(generatedTokens: Int, generationMs: Long, prefillMs: Long, decodeMs: Long) {
-                onStats?.invoke(NativeGenerationStats(generatedTokens, generationMs, prefillMs, decodeMs))
+            override fun onGenerationStats(
+                generatedTokens: Int, generationMs: Long, prefillMs: Long, decodeMs: Long,
+                promptTokens: Int, reusedTokens: Int,
+                systemPrefixRequestedTokens: Int, systemPrefixHitTokens: Int,
+                continuationRequestedTokens: Int, continuationHitTokens: Int,
+                cacheHit: Boolean
+            ) {
+                onStats?.invoke(NativeGenerationStats(
+                    generatedTokens, generationMs, prefillMs, decodeMs,
+                    promptTokens, reusedTokens,
+                    systemPrefixRequestedTokens, systemPrefixHitTokens,
+                    continuationRequestedTokens, continuationHitTokens, cacheHit
+                ))
             }
         }
         val worker = launch {
@@ -175,7 +198,13 @@ object NativeLlamaCpp {
 
     private interface TokenListener {
         fun onToken(token: String)
-        fun onGenerationStats(generatedTokens: Int, generationMs: Long, prefillMs: Long, decodeMs: Long)
+        fun onGenerationStats(
+            generatedTokens: Int, generationMs: Long, prefillMs: Long, decodeMs: Long,
+            promptTokens: Int, reusedTokens: Int,
+            systemPrefixRequestedTokens: Int, systemPrefixHitTokens: Int,
+            continuationRequestedTokens: Int, continuationHitTokens: Int,
+            cacheHit: Boolean
+        )
     }
     @JvmStatic private external fun nativeSetCacheDirectory(path: String): Boolean
     @JvmStatic private external fun nativeInit(enableGpu: Boolean)
