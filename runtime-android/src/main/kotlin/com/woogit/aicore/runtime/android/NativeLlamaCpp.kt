@@ -29,7 +29,7 @@ data class NativeGenerationStats(
 
 
 /** A chat message passed to llama.cpp's model-owned chat template. */
-data class NativeChatToolCall(val name: String, val arguments: String)
+data class NativeChatToolCall(val name: String, val arguments: String, val id: String? = null)
 
 data class NativeChatMessage(
     val role: String,
@@ -47,11 +47,13 @@ data class NativeChatMessage(
         if (toolCalls.isNotEmpty()) {
             val calls = org.json.JSONArray()
             toolCalls.forEach { call ->
-                calls.put(org.json.JSONObject()
+                val item = org.json.JSONObject()
                     .put("type", "function")
                     .put("function", org.json.JSONObject()
                         .put("name", call.name)
-                        .put("arguments", call.arguments)))
+                        .put("arguments", call.arguments))
+                call.id?.let { item.put("id", it) }
+                calls.put(item)
             }
             value.put("tool_calls", calls)
         }
@@ -109,7 +111,8 @@ data class NativeAssistantMessage(
                 }
                 calls += NativeChatToolCall(
                     function.optString("name"),
-                    argumentsText
+                    argumentsText,
+                    array.optJSONObject(index)?.optString("id")?.takeIf { it.isNotBlank() }
                 )
             }
             return NativeAssistantMessage(
