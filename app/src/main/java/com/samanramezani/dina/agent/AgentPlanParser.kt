@@ -75,7 +75,11 @@ object AgentPlanParser {
                 require(question.isNotBlank()) { "Clarification tag is empty." }
                 return AgentPlan("Clarification requested by LFM3", true, listOf(question), emptyList(), modelOutput)
             }
-            val finalText = finalMatch?.let { decodeXmlValue(it.groupValues[1].trim()) } ?: visible
+            require(finalMatch != null) {
+                "Model response must explicitly use <clarification> or <final_answer> tags."
+            }
+            val finalText = decodeXmlValue(finalMatch.groupValues[1].trim())
+            require(finalText.isNotBlank()) { "Final answer tag is empty." }
             return AgentPlan("LFM3 final response", false, emptyList(), emptyList(), modelOutput, finalText)
         }
 
