@@ -113,9 +113,10 @@ class ReviewerOutputContractTest {
         }
     }
 
-    @Test fun promptUsesFinalChannelAndCompactSevenFieldContract() {
+    @Test fun promptUsesNativeLfm3ThinkingPrefixAndCompactSevenFieldContract() {
         val prompt = ReviewerOutputContract.buildPrompt(JSONObject().put("original_user_request", "فاکتور بساز"))
-        assertTrue(prompt.endsWith("<|channel|>final\n"))
+        assertTrue(prompt.endsWith("<|im_start|>assistant\n<think>\n"))
+        assertTrue(prompt.contains("Close the thinking block with </think>"))
         assertTrue(prompt.contains("\"decision\": \"APPROVE\""))
         assertFalse(prompt.contains("confirmation_allowed"))
         assertFalse(prompt.contains("approved_invoice_id"))
