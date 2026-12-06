@@ -49,41 +49,53 @@ object AgentPlanParser {
         val thinkStart = modelOutput.indexOf("<think>", ignoreCase = true)
         val thinkEnd = modelOutput.indexOf("</think>", ignoreCase = true)
         if (thinkStart >= 0 && thinkEnd < 0) error("Thinking block is incomplete; no action was produced.")
-        val visible = when {
-            thinkEnd >= 0 -> modelOutput.substring(thinkEnd + "</think>".length)
-            else -> modelOutput
-        }.replace(Regex("<\\|(?:im_start|im_end|channel|final)[^>]*>"), "").trim()
-        val jsonSource = if (thinkEnd >= 0) visible else modelOutput
-        val jsonStart = jsonSource.indexOf('{')
-        val jsonPrefix = if (jsonStart >= 0) jsonSource.substring(0, jsonStart).replace("<|channel|>final", "").trim() else "not-json"
-        val jsonCandidate = jsonStart >= 0 && jsonPrefix.isEmpty()
-        if (modelOutput.isNotBlank() && !jsonCandidate) {
-            require(visible.isNotBlank()) { "Model produced neither a tool call nor a final response." }
-            val clarificationMatch = Regex(
-                "<clarification\\s*>(.*?)</clarification>",
-                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-            ).find(visible)
-            val finalMatch = Regex(
-                "<final_answer\\s*>(.*?)</final_answer>",
-                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-            ).find(visible)
-            require(clarificationMatch == null || finalMatch == null) {
-                "Model output cannot contain both clarification and final_answer."
-            }
-            if (clarificationMatch != null) {
-                val question = decodeXmlValue(clarificationMatch.groupValues[1].trim())
-                require(question.isNotBlank()) { "Clarification tag is empty." }
-                return AgentPlan("Clarification requested by LFM3", true, listOf(question), emptyList(), modelOutput)
-            }
-            require(finalMatch != null) {
-                "Model response must explicitly use <clarification> or <final_answer> tags."
-            }
-            val finalText = decodeXmlValue(finalMatch.groupValues[1].trim())
-            require(finalText.isNotBlank()) { "Final answer tag is empty." }
+
+        // LFM3's normal assistant response is plain message content after </think>.
+        // Only clarification needs a task-level marker; final answers do not need a custom wrapper.
+        val visibleSource = if (thinkEnd >= 0) {
+            modelOutput.substring(thinkEnd + "</think>".length)
+        } else {
+            modelOutput
+        }
+        val visible = visibleSource
+            .replace(Regex("<\\|(?:im_end|endoftext)\\|>", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("<\\|channel\\|>\\s*final", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("</\\|(?:channel|im_end)\\|>", RegexOption.IGNORE_CASE), "")
+            .replace("</answer>", "", ignoreCase = true)
+            .trim()
+
+        val clarificationMatch = Regex(
+            "<clarification\\s*>(.*?)</clarification>",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        ).find(visible)
+        val legacyFinalMatch = Regex(
+            "<final_answer\\s*>(.*?)</final_answer>",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        ).find(visible)
+        require(clarificationMatch == null || legacyFinalMatch == null) {
+            "Model output cannot contain both clarification and final_answer."
+        }
+        if (clarificationMatch != null) {
+            val question = decodeXmlValue(clarificationMatch.groupValues[1].trim())
+            require(question.isNotBlank()) { "Clarification tag is empty." }
+            return AgentPlan("Clarification requested by LFM3", true, listOf(question), emptyList(), modelOutput)
+        }
+        if (legacyFinalMatch != null) {
+            val finalText = decodeXmlValue(legacyFinalMatch.groupValues[1].trim())
+            require(finalText.isNotBlank()) { "Final answer is empty." }
             return AgentPlan("LFM3 final response", false, emptyList(), emptyList(), modelOutput, finalText)
         }
 
-        val root = JSONObject(extractJson(jsonSource))
+        val jsonStart = visible.indexOf('{')
+        val jsonPrefix = if (jsonStart >= 0) visible.substring(0, jsonStart).trim() else "not-json"
+        val jsonCandidate = jsonStart >= 0 && jsonPrefix.isEmpty()
+        if (!jsonCandidate) {
+            val finalText = decodeXmlValue(visible)
+            require(finalText.isNotBlank()) { "Model produced neither a tool call nor a final response." }
+            return AgentPlan("LFM3 final response", false, emptyList(), emptyList(), modelOutput, finalText)
+        }
+
+        val root = JSONObject(extractJson(visible))
         val questions = root.optJSONArray("clarification_questions")?.let { array ->
             (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
         }.orEmpty()
