@@ -193,7 +193,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         var contextCompactions = 0
         val contextLimit = runCatching { NativeLlamaCpp.contextLength() }.getOrDefault(8192).coerceAtLeast(4096)
         val inputBudget = (contextLimit - 2200).coerceAtLeast(2048)
-        var turn = 0
+        val maxTurns = 16
 
         fun toolResponse(result: ToolResult, tool: String): String {
             val payload = JSONObject()
@@ -249,8 +249,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             return prompt
         }
 
-        while (!completed && clarification == null && !failed) {
-            turn++
+        for (turn in 1..maxTurns) {
+            if (completed || clarification != null || failed) break
             val conversation = compactContextIfNeeded()
             val promptTokens = runCatching { NativeLlamaCpp.countTokens(conversation) }.getOrDefault(0).coerceAtLeast(0)
             val maxOutputTokens = (contextLimit - promptTokens - 256).coerceAtLeast(256).coerceAtMost(1536)
@@ -258,7 +258,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 basePrompt + history.joinToString(""), conversation
             )
             inputTokens += promptTokens
-            logs.info("LFM3 نوبت $turn؛ input=$promptTokens | KV system=$systemPrefixTokens | KV continuation=$continuationPrefixTokens | سقف ورودی=$inputBudget | سقف خروجی=$maxOutputTokens | presence_penalty=0.0")
+            logs.info("LFM3 نوبت $turn/$maxTurns؛ input=$promptTokens | KV system=$systemPrefixTokens | KV continuation=$continuationPrefixTokens | سقف ورودی=$inputBudget | سقف خروجی=$maxOutputTokens | presence_penalty=0.0")
             val turnOutput = StringBuilder()
             var turnStats: NativeGenerationStats? = null
             try {
@@ -391,6 +391,11 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             }
             if (failed) break
             if (shouldReplan) continue
+        }
+
+        if (!completed && clarification == null && !failed && turn >= maxTurns) {
+            failed = true
+            logs.error("LFM3 به سقف $maxTurns نوبت رسید، بدون پاسخ نهایی یا تکمیل معتبر.")
         }
 
         val status = when {
