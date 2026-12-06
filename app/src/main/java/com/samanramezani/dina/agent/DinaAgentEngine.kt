@@ -188,7 +188,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         var candidateFinalAnswer: String? = null
         var finalReview: JSONObject? = null
         var finalReviewAttempts = 0
-        var preConfirmationReviewAttempts = 0
         var failed = false
         var completed = false
         var parseFailures = 0
@@ -196,8 +195,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         var contextCompactions = 0
         val contextLimit = runCatching { NativeLlamaCpp.contextLength() }.getOrDefault(8192).coerceAtLeast(4096)
         val inputBudget = (contextLimit - 2200).coerceAtLeast(2048)
-        // Generous runaway guard, not a workflow limit: the model chooses all actions and their order.
-        val maxTurns = maxOf(24, contextLimit / 128)
+        var turn = 0
 
         fun toolResponse(result: ToolResult, tool: String): String {
             val payload = JSONObject()
@@ -253,7 +251,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             return prompt
         }
 
-        for (turn in 1..maxTurns) {
+        while (!completed && clarification == null && !failed) {
+            turn++
             val conversation = compactContextIfNeeded()
             val promptTokens = runCatching { NativeLlamaCpp.countTokens(conversation) }.getOrDefault(0).coerceAtLeast(0)
             val maxOutputTokens = (contextLimit - promptTokens - 256).coerceAtLeast(256).coerceAtMost(1536)
@@ -372,32 +371,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             for (parsedStep in plan.steps.take(1)) {
                 val step = parsedStep.copy(id = (planned.size + 1).toString())
                 planned += step
-                var confirmationApproval: JSONObject? = null
-                if (step.tool == "confirm_invoice") {
-                    preConfirmationReviewAttempts++
-                    var gate = reviewFinalResult(
-                        request, "", "PENDING_CONFIRMATION", planned, executed, tools, "PRE_CONFIRMATION"
-                    )
-                    while (gate.optString("decision") == "REVIEW_ERROR" && preConfirmationReviewAttempts < 3) {
-                        logs.warn("بازبینی پیش از تأیید به علت خطای فنی؛ تلاش مجدد ${preConfirmationReviewAttempts + 1}/3")
-                        preConfirmationReviewAttempts++
-                        gate = reviewFinalResult(
-                            request, "", "PENDING_CONFIRMATION", planned, executed, tools, "PRE_CONFIRMATION"
-                        )
-                    }
-                    finalReview = gate
-                    val gateApproved = gate.optString("decision") == "APPROVE" &&
-                        gate.optBoolean("execution_consistent", false) && gate.optBoolean("confirmation_allowed", false)
-                    if (!gateApproved) {
-                        history += toolResponse(ToolResult(false,
-                            "Reviewer blocked confirmation. Read reason, detailed_analysis, issues, evidence_checked and retry_instruction. Fix the issue; do not repeat unchanged.",
-                            gate), "review_feedback")
-                        shouldReplan = true
-                        if (preConfirmationReviewAttempts >= 3 || gate.optString("decision") == "REVIEW_ERROR") failed = true
-                        break
-                    }
-                    confirmationApproval = gate
-                }
                 // A failed call is remembered only for the current tool-state version.
                 // Once another tool succeeds, the model may legitimately retry it.
                 val signature = "$toolStateVersion|${step.tool}|${step.arguments}"
@@ -409,7 +382,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     }
                     else -> {
                         logs.info("اجرای ابزار LFM3: ${step.tool} | arguments=${step.arguments}")
-                        tools.execute(step, confirmationApproval).also { result ->
+                        tools.execute(step).also { result ->
                             attempted[signature] = result
                             if (result.success) toolStateVersion++
                         }
@@ -437,10 +410,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             if (shouldReplan) continue
         }
 
-        if (!completed && clarification == null && !failed) {
-            failed = true
-            logs.error("LFM3 به سقف ایمنی $maxTurns نوبت رسید، بدون پاسخ نهایی یا تکمیل معتبر.")
-        }
         val status = when {
             failed -> "FAILED"
             clarification != null -> "NEEDS_INPUT"
@@ -463,7 +432,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("context_input_budget", inputBudget)
             .put("context_compactions", contextCompactions)
             .put("final_review_attempts", finalReviewAttempts)
-            .put("pre_confirmation_review_attempts", preConfirmationReviewAttempts)
             .put("chat_template", "lfm3_chatml_xml_thinking")
             .put("sampling", JSONObject().put("temperature", 0.1).put("top_k", 50).put("top_p", 0.95).put("min_p", 0.0).put("presence_penalty", 0.0))
             .put("wall_time_ms", System.currentTimeMillis() - started)
@@ -558,10 +526,9 @@ Interpret the original_user_request yourself in its full context and language. D
 Check whether the executed actions satisfy the user's actual request without adding unrequested actions. A draft, confirmation, and sending are distinct states; determine which state the user actually requested from the original text, not from fixed application flags or a presumed workflow.
 Never reject an amount merely because it looks high or unusual. Only flag it if it conflicts with the original request, actual tool evidence, arithmetic, currency scale or an explicit trusted reference. Never invent market prices.
 Compare customer, full product/model, quantity, unit price, total, currency, invoice id and status when relevant. Recalculate quantity × unit price. Planned calls are not proof; inspect executed_steps and current_invoice.
-PRE_CONFIRMATION: independently determine from original_user_request whether the user authorized confirmation. Approve only if authorization is clear, current_invoice exists in DRAFT_SIMULATED, and all values match evidence. Otherwise reject and confirmation_allowed=false. If approved, set confirmation_allowed=true and copy exact invoice id/customer/product/quantity/total into approved_* fields. The app checks those exact evidence values again before execution. corrected_final_answer must be empty.
 FINAL_RESULT: independently compare the actions and final answer with original_user_request. Check that no requested action was omitted and no unrequested action was performed. Check that simulated actions are never described as real-world completion.
-APPROVE means execution and answer are correct; execution_consistent=true. For FINAL_RESULT, corrected_final_answer MUST contain the complete user-facing Persian answer even when no correction is needed. For PRE_CONFIRMATION it MUST be empty.
-REVISE is allowed only for FINAL_RESULT when execution is correct but only wording needs correction; execution_consistent=true and corrected_final_answer is the complete corrected Persian answer. Never use REVISE for PRE_CONFIRMATION.
+APPROVE means execution and answer are correct; execution_consistent=true. corrected_final_answer MUST contain the complete user-facing Persian answer even when no correction is needed.
+REVISE is allowed only when execution is correct but only wording needs correction; execution_consistent=true and corrected_final_answer is the complete corrected Persian answer.
 REJECT means concrete evidence mismatch, missing requested action, unsupported claim or action outside the user's authorization; execution_consistent=false and issues lists concrete issues.
 For REJECT, detailed_analysis must explain what user asked, what actual evidence shows, exact mismatch and why it matters. retry_instruction must give actionable steps while preserving correct prior results. Do not request actions the user did not ask for.
 Return exactly one JSON object, no Markdown. Every field is required, in this order:
@@ -591,13 +558,8 @@ For FINAL_RESULT set confirmation_allowed=false and all approved_* fields empty.
             require(parsed.optString("retry_instruction").isNotBlank() || decision == "APPROVE")
             if (decision == "APPROVE") {
                 require(parsed.optBoolean("execution_consistent"))
-                if (reviewStage == "PRE_CONFIRMATION") {
-                    require(parsed.optBoolean("confirmation_allowed"))
-                    require(listOf("approved_invoice_id","approved_customer_name","approved_product_name","approved_quantity","approved_total_toman")
-                        .all { parsed.optString(it).isNotBlank() })
-                }
             } else if (decision == "REVISE") {
-                require(reviewStage == "FINAL_RESULT" && parsed.optBoolean("execution_consistent"))
+                require(parsed.optBoolean("execution_consistent"))
                 require(parsed.optString("corrected_final_answer").isNotBlank() && !parsed.optBoolean("confirmation_allowed"))
             } else {
                 require(!parsed.optBoolean("execution_consistent") && parsed.optJSONArray("issues")!!.length() > 0)
@@ -658,7 +620,8 @@ Extract the exact price from the original request. Interpret Persian and Arabic 
 Never invent values, tool results, records, or completed actions.
 Use the LFM3 XML tool-call format and declared function/parameter names. Include required parameters and use ASCII digits for numeric values. Escape XML special characters in parameter values (for example &amp;, &lt;, &gt;, &quot;). Return only the next tool_call in this response; do not include additional unexecuted calls. Do not claim completion in the same response as a tool call. You may reason before the tool call inside the thinking block.
 If a required value is missing or genuinely ambiguous, ask one concise clarification question instead of guessing. If a tool returns an error, understand the error, correct the call or choose another valid route; never repeat an identical failed call unchanged.
-Only call confirm_invoice when the user explicitly asks for confirmation; creating a draft does not imply confirmation. Only call send_invoice when the user explicitly asks to send. The send tool itself requires a confirmed invoice.
+Only call confirm_invoice when your interpretation of the complete original request is that the user asks for confirmation; creating a draft does not imply confirmation. Only call send_invoice when your interpretation of the complete original request is that the user asks to send. The send tool itself requires a confirmed invoice.
+When you need information from the user, after closing </think> return exactly one <clarification>...</clarification> block containing the question. Do not rely on wording or punctuation for the app to infer that a plain response is a clarification. When the task is complete, after closing </think> return exactly one <final_answer>...</final_answer> block containing the complete user-facing answer. Do not combine these tags or return untagged final prose.
 When the user's goal is complete, provide a concise final answer without another tool call. These are local simulated tools only; never claim that a real invoice, message, or external action was created, confirmed, or sent.""".trimIndent())
         append("\n<|im_end|>\n<|im_start|>user\n")
         append(request.trim())
@@ -672,7 +635,8 @@ When the user's goal is complete, provide a concise final answer without another
 ابزارهای مجاز: find_customer, find_product, calculate_total, create_invoice, confirm_invoice, send_invoice.
 ترتیب مراحل ثابت نیست. با توجه به اطلاعات موجود و پیش‌نیاز واقعی هر ابزار، هر مسیر معتبر را انتخاب کن. calculate_total اختیاری است؛ create_invoice خودش مبلغ را محاسبه می‌کند. ابزارهای مستقل را می‌توانی در هر ترتیبی انتخاب کنی و در صورت نیاز چند مرحله مستقل را در یک پاسخ قرار بده. پس از دریافت خطای ابزار، علت را بررسی و مسیر یا پارامترها را اصلاح کن.
 اگر اطلاعات لازم واقعاً موجود نیست یا مبهم است، needs_clarification=true و steps=[] قرار بده و سؤال لازم را در clarification_questions بنویس.
-send_invoice را فقط وقتی اضافه کن که کاربر صریحاً درخواست ارسال کرده باشد؛ برای درخواست صرفاً ساخت فاکتور ارسال نکن.
+confirm_invoice را فقط وقتی اضافه کن که درخواست اصلی کاربر واقعاً شامل تأیید فاکتور باشد؛ ساخت پیش‌نویس به‌تنهایی به معنی تأیید نیست.
+send_invoice را فقط وقتی اضافه کن که درخواست اصلی کاربر واقعاً شامل ارسال فاکتور باشد؛ برای درخواست صرفاً ساخت یا تأیید فاکتور ارسال نکن.
 همه عملیات فقط شبیه‌سازی هستند و هیچ سیستم واقعی یا پیام‌رسانی فراخوانی نمی‌شود.""".trimIndent())
         append("\n<|im_end|>\n<|im_start|>user\n")
         append(request.trim())
