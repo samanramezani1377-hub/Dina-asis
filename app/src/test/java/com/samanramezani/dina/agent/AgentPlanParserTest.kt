@@ -160,4 +160,13 @@ class AgentPlanParserTest {
         assertEquals("create_invoice", step.tool)
         assertTrue(step.arguments.length() == 0)
     }
+
+    @Test fun exposesToolDefinitionsInNativeLlamaCppSchemaShape() {
+        val tools = org.json.JSONArray(AgentToolRegistry.nativeToolsJson())
+        val first = tools.getJSONObject(0)
+        assertEquals("function", first.getString("type"))
+        assertEquals("find_customer", first.getJSONObject("function").getString("name"))
+        assertTrue(first.getJSONObject("function").has("parameters"))
+    }
+
 }
