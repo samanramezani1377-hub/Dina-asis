@@ -230,16 +230,16 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                     .put("tool_history", JSONArray(executed))
                     .toString()
                 history.clear()
-                history += "<|im_start|>tool\n<tool_response>\n" + summary +
-                    "\n</tool_response><|im_end|>\n"
+                history += NativeChatMessage(role = "tool", name = "context_summary",
+                    content = "<tool_response>\n$summary\n</tool_response>")
                 history.addAll(recent)
                 prompt = currentConversation()
                 tokens = runCatching { NativeLlamaCpp.countTokens(prompt) }.getOrDefault(0)
                 if (tokens > inputBudget && history.size > 2) {
                     val lastTwo = history.takeLast(2)
                     history.clear()
-                    history += "<|im_start|>tool\n<tool_response>\n" + summary +
-                        "\n</tool_response><|im_end|>\n"
+                    history += NativeChatMessage(role = "tool", name = "context_summary",
+                        content = "<tool_response>\n$summary\n</tool_response>")
                     history.addAll(lastTwo)
                     prompt = currentConversation()
                     tokens = runCatching { NativeLlamaCpp.countTokens(prompt) }.getOrDefault(0)
@@ -254,9 +254,10 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             val conversation = compactContextIfNeeded()
             val promptTokens = runCatching { NativeLlamaCpp.countTokens(conversation) }.getOrDefault(0).coerceAtLeast(0)
             val maxOutputTokens = (contextLimit - promptTokens - 256).coerceAtLeast(256).coerceAtMost(1536)
-            val continuationPrefixTokens = if (turn == 1) 0 else cachedContinuationPrefixTokenCount(
-                basePrompt + history.joinToString(""), conversation
-            )
+            val continuationPrefix = if (turn == 1) "" else
+                NativeLlamaCpp.formatChat(baseMessages + history, addAssistant = false)
+            val continuationPrefixTokens = if (turn == 1) 0 else
+                cachedContinuationPrefixTokenCount(continuationPrefix, conversation)
             inputTokens += promptTokens
             logs.info("LFM3 نوبت $turn/$maxTurns؛ input=$promptTokens | KV system=$systemPrefixTokens | KV continuation=$continuationPrefixTokens | سقف ورودی=$inputBudget | سقف خروجی=$maxOutputTokens | presence_penalty=0.0")
             val turnOutput = StringBuilder()
