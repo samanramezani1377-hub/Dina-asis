@@ -435,7 +435,11 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("context_input_budget", inputBudget)
             .put("context_compactions", contextCompactions)
             .put("final_review_attempts", finalReviewAttempts)
-            .put("chat_template", "lfm3_chatml_xml_thinking")
+            .put("chat_template_source", "loaded_gguf_metadata")
+            .put("chat_template_available", runCatching { NativeLlamaCpp.chatTemplateInfo().defaultTemplatePresent }.getOrDefault(false))
+            .put("chat_template_is_explicit", runCatching { NativeLlamaCpp.chatTemplateInfo().templateIsExplicit }.getOrDefault(false))
+            .put("chat_template_tool_use_available", runCatching { NativeLlamaCpp.chatTemplateInfo().toolUseTemplatePresent }.getOrDefault(false))
+            .put("llama_cpp_revision", runCatching { NativeLlamaCpp.chatTemplateInfo().llamaCppRevision }.getOrDefault("unknown"))
             .put("sampling", JSONObject().put("temperature", 0.1).put("top_k", 50).put("top_p", 0.95).put("min_p", 0.0).put("presence_penalty", 0.0))
             .put("wall_time_ms", System.currentTimeMillis() - started)
         val finalPlan = AgentPlan(
@@ -478,7 +482,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("planned_steps", JSONArray(planned.map { JSONObject().put("id",it.id).put("tool",it.tool).put("arguments",it.arguments) }))
             .put("executed_steps", JSONArray(executed))
             .put("simulation_only", true).put("real_accounting_system_touched", false)
-        val prompt = ReviewerOutputContract.buildPrompt(evidence, previousFormatError)
+        val reviewerMessages = ReviewerOutputContract.buildMessages(evidence, previousFormatError)
+        val prompt = NativeLlamaCpp.formatChat(reviewerMessages, addAssistant = true)
         val started = System.currentTimeMillis()
         val raw = StringBuilder()
         var stats: NativeGenerationStats? = null
@@ -491,7 +496,9 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 onStats = { stats = it }).collect { raw.append(it) }
             stats?.let { logActualKvCache("Reviewer $reviewStage", it) }
             val text = raw.toString()
-            val parsed = ReviewerOutputContract.parseAndValidate(text)
+            val parsedMessage = NativeLlamaCpp.parseAssistantOutput(text)
+            require(parsedMessage.toolCalls.isEmpty()) { "Reviewer must return JSON content, not a tool call." }
+            val parsed = ReviewerOutputContract.parseAndValidate(parsedMessage.content)
             val decision = parsed.getString("decision").uppercase()
             parsed.put("decision", decision).put("review_stage", reviewStage)
                 .put("review_model", loadedPath?.let { File(it).name } ?: "Unknown GGUF")
