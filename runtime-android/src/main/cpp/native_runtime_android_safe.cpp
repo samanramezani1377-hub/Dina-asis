@@ -1722,7 +1722,8 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeChatTemplateInfo(
     info["default_template"] = default_template ? default_template : "";
     info["tool_use_template_present"] = tool_template != nullptr && tool_template[0] != '\0';
     info["tool_use_template"] = tool_template ? tool_template : "";
-    info["template_is_explicit"] = default_template != nullptr && default_template[0] != '\0';
+    info["template_is_explicit"] = (default_template != nullptr && default_template[0] != '\0') ||
+        (tool_template != nullptr && tool_template[0] != '\0');
     info["llama_cpp_revision"] = AI_CHAT_LLAMA_CPP_SHA;
     return env->NewStringUTF(info.dump_safe().c_str());
 }
