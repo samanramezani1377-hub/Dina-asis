@@ -173,7 +173,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             NativeChatMessage(role = "system", content = buildLfm3SystemPrompt()),
             NativeChatMessage(role = "user", content = request.trim())
         )
-        val basePrompt = NativeLlamaCpp.formatChat(baseMessages, addAssistant = false)
+        val basePrompt = NativeLlamaCpp.formatChat(baseMessages, addAssistant = false, toolsJson = AgentToolRegistry.nativeToolsJson())
         val systemPrefixTokens = systemPrefixTokenCount(basePrompt)
         logs.info("KV cache LFM3؛ persistentSystemPrefixTokens=$systemPrefixTokens")
         val history = mutableListOf<NativeChatMessage>()
@@ -216,7 +216,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 reasoningContent = message.reasoningContent, toolCalls = message.toolCalls.take(1))
 
         fun currentConversation(): String =
-            NativeLlamaCpp.formatChat(baseMessages + history, addAssistant = true)
+            NativeLlamaCpp.formatChat(baseMessages + history, addAssistant = true, toolsJson = AgentToolRegistry.nativeToolsJson())
 
         fun compactContextIfNeeded(): String {
             var prompt = currentConversation()
@@ -255,7 +255,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             val promptTokens = runCatching { NativeLlamaCpp.countTokens(conversation) }.getOrDefault(0).coerceAtLeast(0)
             val maxOutputTokens = (contextLimit - promptTokens - 256).coerceAtLeast(256).coerceAtMost(1536)
             val continuationPrefix = if (turn == 1) "" else
-                NativeLlamaCpp.formatChat(baseMessages + history, addAssistant = false)
+                NativeLlamaCpp.formatChat(baseMessages + history, addAssistant = false, toolsJson = AgentToolRegistry.nativeToolsJson())
             val continuationPrefixTokens = if (turn == 1) 0 else
                 cachedContinuationPrefixTokenCount(continuationPrefix, conversation)
             inputTokens += promptTokens
@@ -298,7 +298,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             }
 
             val parsedMessage = try {
-                NativeLlamaCpp.parseAssistantOutput(raw)
+                NativeLlamaCpp.parseAssistantOutput(raw, AgentToolRegistry.nativeToolsJson())
             } catch (t: Throwable) {
                 parseFailures++
                 logs.error("llama.cpp نتوانست پیام LFM3 نوبت $turn را طبق قالب GGUF تجزیه کند؛ فرصت اصلاح=$parseFailures", t)
@@ -538,9 +538,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     /** Build the official LFM3 system/tools/user prefix with thinking enabled by the assistant prefix. */
     /** System instructions are plain content; the active GGUF template owns all message markers. */
     private fun buildLfm3SystemPrompt() = buildString {
-        append("# Tools\n\nYou have access to the following functions:\n\n<tools>\n")
-        append(AgentToolRegistry.promptToolsJsonLfm3())
-        append("\n</tools>\n\n")
         append("""You are Dina, a local accounting task agent. Use only the functions defined above.
 Reason carefully about the full request, preserve entities and numeric magnitudes, inspect tool results, and verify the next action. Re-evaluate the original request after every tool result. Keep internal deliberation minimal: do not narrate the plan, restate tool definitions, or debate alternatives that do not change the next action. Before a tool call, use at most one brief sentence of reasoning; then emit the single required tool_call immediately. After a successful tool result, state only the new fact needed to choose the next action. For a clearly singular purchase, quantity is 1 unless the user states otherwise.
 Do not produce progress narration before a tool call. Keep thinking concise, and keep tool calls, clarification questions, and final answers concise without skipping necessary checks.
@@ -562,7 +559,8 @@ When the user's goal is complete, provide a concise final answer without another
             NativeChatMessage(role = "system", content = buildLfm3SystemPrompt()),
             NativeChatMessage(role = "user", content = request.trim())
         ),
-        addAssistant = true
+        addAssistant = true,
+        toolsJson = AgentToolRegistry.nativeToolsJson()
     )
 
     private fun buildLegacyJsonPrompt(request: String) = buildString {
