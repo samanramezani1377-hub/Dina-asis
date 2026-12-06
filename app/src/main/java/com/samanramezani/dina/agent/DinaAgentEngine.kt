@@ -559,12 +559,12 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
      * The currently loaded GGUF is reused because this runtime exposes one native model slot.
      */
     private fun reviewerJsonGrammar() = """
-        root ::= "{" ws "\"decision\"" ws ":" ws decision "," ws "\"execution_consistent\"" ws ":" ws boolean "," ws "\"confirmation_allowed\"" ws ":" ws boolean "," ws "\"corrected_final_answer\"" ws ":" ws string "," ws "\"issues\"" ws ":" ws string_array "," ws "\"reason\"" ws ":" ws string "," ws "\"detailed_analysis\"" ws ":" ws string "," ws "\"evidence_checked\"" ws ":" ws string_array "," ws "\"retry_instruction\"" ws ":" ws string "," ws "\"approved_invoice_id\"" ws ":" ws string "," ws "\"approved_customer_name\"" ws ":" ws string "," ws "\"approved_product_name\"" ws ":" ws string "," ws "\"approved_quantity\"" ws ":" ws string "," ws "\"approved_total_toman\"" ws ":" ws string "}" ws
+        root ::= "{" ws "\"decision\"" ws ":" ws decision "," ws "\"execution_consistent\"" ws ":" ws boolean "," ws "\"confirmation_allowed\"" ws ":" ws boolean "," ws "\"corrected_final_answer\"" ws ":" ws string "," ws "\"issues\"" ws ":" ws string-array "," ws "\"reason\"" ws ":" ws string "," ws "\"detailed_analysis\"" ws ":" ws string "," ws "\"evidence_checked\"" ws ":" ws string-array "," ws "\"retry_instruction\"" ws ":" ws string "," ws "\"approved_invoice_id\"" ws ":" ws string "," ws "\"approved_customer_name\"" ws ":" ws string "," ws "\"approved_product_name\"" ws ":" ws string "," ws "\"approved_quantity\"" ws ":" ws string "," ws "\"approved_total_toman\"" ws ":" ws string "}" ws
         decision ::= "\"APPROVE\"" | "\"REVISE\"" | "\"REJECT\""
         boolean ::= "true" | "false"
-        string_array ::= "[" ws (string (ws "," ws string)*)? ws "]"
-        string ::= "\"" string_char* "\""
-        string_char ::= [^\x00-\x1F"\\] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F])
+        string-array ::= "[" ws (string (ws "," ws string)*)? ws "]"
+        string ::= "\"" string-char* "\""
+        string-char ::= [^\x00-\x1F"\\] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F])
         ws ::= [ \t\n\r]*
     """.trimIndent()
 
