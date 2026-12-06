@@ -2,6 +2,7 @@ package com.samanramezani.dina.agent
 
 import com.woogit.aicore.runtime.android.NativeLlamaCpp
 import com.woogit.aicore.runtime.android.NativeGenerationStats
+import com.woogit.aicore.runtime.android.NativeChatMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
@@ -168,10 +169,14 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     private suspend fun executeLfm3Request(request: String): String = withContext(Dispatchers.IO) {
         logs.info("شروع اجرای چندمرحله‌ای LFM3")
         val started = System.currentTimeMillis()
-        val basePrompt = buildLfm3Prompt(request)
+        val baseMessages = listOf(
+            NativeChatMessage(role = "system", content = buildLfm3SystemPrompt()),
+            NativeChatMessage(role = "user", content = request.trim())
+        )
+        val basePrompt = NativeLlamaCpp.formatChat(baseMessages, addAssistant = false)
         val systemPrefixTokens = systemPrefixTokenCount(basePrompt)
         logs.info("KV cache LFM3؛ persistentSystemPrefixTokens=$systemPrefixTokens")
-        val history = mutableListOf<String>()
+        val history = mutableListOf<NativeChatMessage>()
         val rawTurns = StringBuilder()
         val planned = mutableListOf<PlannedStep>()
         val executed = mutableListOf<JSONObject>()
@@ -196,29 +201,22 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         val maxTurns = 16
         var turn = 0
 
-        fun toolResponse(result: ToolResult, tool: String): String {
+        fun toolResponse(result: ToolResult, tool: String): NativeChatMessage {
             val payload = JSONObject()
                 .put("tool", tool)
                 .put("success", result.success)
                 .put("summary", result.summary)
                 .put("data", result.data)
-            // LFM3's official chat template expects tool content inside <tool_response>.
-            return "<|im_start|>tool\n<tool_response>\n" + payload.toString() +
-                "\n</tool_response><|im_end|>\n"
+            return NativeChatMessage(role = "tool", name = tool,
+                content = "<tool_response>\n$payload\n</tool_response>")
         }
 
-        fun assistantHistory(raw: String): String {
-            // Keep only the first call in the conversational trace. Any remaining calls
-            // are reconsidered after the first real tool result.
-            val normalized = raw.trim()
-            val firstCall = Regex("<tool_call\\b.*?</tool_call>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).find(normalized)
-            val assistantTurn = if (firstCall != null) normalized.substring(0, firstCall.range.last + 1) else normalized
-            val content = assistantTurn.let { if (it.startsWith("<think>")) it else "<think>$it" }
-            return "<|im_start|>assistant\n" + content + "<|im_end|>\n"
-        }
+        fun assistantHistory(message: com.woogit.aicore.runtime.android.NativeAssistantMessage): NativeChatMessage =
+            NativeChatMessage(role = "assistant", content = message.content,
+                reasoningContent = message.reasoningContent, toolCalls = message.toolCalls.take(1))
 
         fun currentConversation(): String =
-            basePrompt + history.joinToString("") + "<|im_start|>assistant\n<think>\n"
+            NativeLlamaCpp.formatChat(baseMessages + history, addAssistant = true)
 
         fun compactContextIfNeeded(): String {
             var prompt = currentConversation()
