@@ -10,6 +10,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+internal fun isExactContinuationPrefix(prefix: String, fullPrompt: String): Boolean =
+    prefix.isNotEmpty() && fullPrompt.startsWith(prefix)
+
 class DinaAgentEngine(private val logs: AgentLogStore) {
     @Volatile private var loaded = false
     @Volatile private var loadedPath: String? = null
@@ -28,6 +31,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     }
 
     private fun cachedContinuationPrefixTokenCount(prefix: String, fullPrompt: String): Int {
+        if (!isExactContinuationPrefix(prefix, fullPrompt)) return 0
         val prefixTokens = runCatching { NativeLlamaCpp.countTokens(prefix) }.getOrDefault(0)
         val fullTokens = runCatching { NativeLlamaCpp.countTokens(fullPrompt) }.getOrDefault(0)
         return prefixTokens.takeIf { it > 0 && it < fullTokens } ?: 0
@@ -351,13 +355,17 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             if (plan.finalAnswer != null) {
                 candidateFinalAnswer = plan.finalAnswer
                 finalReviewAttempts++
-                var review = reviewFinalResult(request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL", planned, executed, tools)
+                val reviewerHistory = mutableListOf<NativeChatMessage>()
+                var review = reviewFinalResult(
+                    request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL",
+                    planned, executed, tools, reviewerHistory = reviewerHistory
+                )
                 while (review.optString("decision") == "REVIEW_ERROR" && finalReviewAttempts < 3) {
                     finalReviewAttempts++
                     val previousError = review.optJSONArray("issues")?.optString(0)
                     review = reviewFinalResult(
                         request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL",
-                        planned, executed, tools, previousFormatError = previousError
+                        planned, executed, tools, reviewerHistory = reviewerHistory
                     )
                 }
                 finalReview = review
@@ -501,8 +509,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     private suspend fun reviewFinalResult(
         request: String, candidateAnswer: String, executionStatus: String,
         planned: List<PlannedStep>, executed: List<JSONObject>, tools: SimulatedAccountingTools,
-        reviewStage: String = "FINAL_RESULT",
-        previousFormatError: String? = null
+        reviewerHistory: MutableList<NativeChatMessage>,
+        reviewStage: String = "FINAL_RESULT"
     ): JSONObject {
         val evidence = JSONObject()
             .put("original_user_request", request).put("candidate_final_answer", candidateAnswer)
@@ -511,18 +519,22 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("planned_steps", JSONArray(planned.map { JSONObject().put("id",it.id).put("tool",it.tool).put("arguments",it.arguments) }))
             .put("executed_steps", JSONArray(executed))
             .put("simulation_only", true).put("real_accounting_system_touched", false)
-        val reviewerMessages = ReviewerOutputContract.buildMessages(evidence, previousFormatError)
-        val prompt = NativeLlamaCpp.formatChat(reviewerMessages, addAssistant = true, enableThinking = false)
+        val reviewerMessages = ReviewerOutputContract.buildMessages(evidence)
+        val reviewerConversation = reviewerMessages + reviewerHistory
+        val prompt = NativeLlamaCpp.formatChat(reviewerConversation, addAssistant = true, enableThinking = false)
+        val continuationPrefix = NativeLlamaCpp.formatChat(reviewerConversation, addAssistant = false, enableThinking = false)
+        val continuationPrefixTokens = cachedContinuationPrefixTokenCount(continuationPrefix, prompt)
         val started = System.currentTimeMillis()
         val raw = StringBuilder()
         var stats: NativeGenerationStats? = null
         var reviewerParsedContent = ""
         return try {
             val reviewerSystemPrefixTokens = systemPrefixTokenCount(prompt)
-            logs.info("KV cache reviewer؛ persistentSystemPrefixTokens=$reviewerSystemPrefixTokens")
+            logs.info("KV cache reviewer؛ systemPrefix=$reviewerSystemPrefixTokens | continuationPrefix=$continuationPrefixTokens")
             NativeLlamaCpp.generate(prompt, 1536, 0.0f, 1, 1.0f, 0.0f,
                 presencePenalty = 0.0f,
                 cachePrefixTokens = reviewerSystemPrefixTokens,
+                continuationPrefixTokens = continuationPrefixTokens,
                 onStats = { stats = it }).collect { raw.append(it) }
             stats?.let { logActualKvCache("Reviewer $reviewStage", it) }
             val text = raw.toString()
@@ -533,7 +545,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             val decision = parsed.getString("decision").uppercase()
             parsed.put("decision", decision).put("review_stage", reviewStage)
                 .put("review_model", loadedPath?.let { File(it).name } ?: "Unknown GGUF")
-                .put("review_context", "fresh_single_turn_no_conversation_history")
+                .put("review_context", "independent_reviewer_session_per_candidate")
                 .put("review_generation_ms", stats?.generationMs ?: JSONObject.NULL)
                 .put("review_output_tokens", stats?.generatedTokens ?: JSONObject.NULL)
                 .put("review_wall_time_ms", System.currentTimeMillis() - started)
@@ -542,6 +554,14 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             parsed
         } catch (t: Throwable) {
             val errorMessage = t.message ?: "Reviewer inference or JSON validation failed"
+            reviewerHistory += NativeChatMessage(
+                role = "assistant",
+                content = reviewerParsedContent.ifBlank { "I could not produce a valid review response." }
+            )
+            reviewerHistory += NativeChatMessage(
+                role = "user",
+                content = "The previous review attempt could not be completed: ${errorMessage.take(500)}. Re-evaluate the original evidence and return exactly one valid seven-field JSON object. Do not assume the previous decision was correct."
+            )
             logs.error("بازبینی مستقل نتیجه ناموفق بود؛ نتیجه بدون تأیید نهایی نمی‌ماند.", t)
             JSONObject()
                 .put("decision", "REVIEW_ERROR")
@@ -553,7 +573,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 .put("evidence_checked", JSONArray().put("ورودی بازبین").put("محتوای استخراج‌شده بازبین"))
                 .put("retry_instruction", "خطای قالب خروجی را اصلاح کن و دوباره شواهد را بررسی کن.")
                 .put("review_model", loadedPath?.let { File(it).name } ?: "Unknown GGUF")
-                .put("review_context", "fresh_single_turn_no_conversation_history")
+                .put("review_context", "independent_reviewer_session_per_candidate")
                 .put("review_generation_ms", stats?.generationMs ?: JSONObject.NULL)
                 .put("review_output_tokens", stats?.generatedTokens ?: JSONObject.NULL)
                 .put("review_wall_time_ms", System.currentTimeMillis() - started)
