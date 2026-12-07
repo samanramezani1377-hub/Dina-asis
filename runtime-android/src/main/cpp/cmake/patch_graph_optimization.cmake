@@ -190,8 +190,7 @@ if (NOT _source MATCHES "GGML_CPU_GRAPH_PLAN")
                 i += skip;
             }
         }
-        GGML_PRINT_DEBUG("GGML_CPU_GRAPH_PLAN nodes=%d fusion_candidates=%d\\n",
-            cgraph->n_nodes, (int) 0);
+        
     }
 
     int n_threads]=])
