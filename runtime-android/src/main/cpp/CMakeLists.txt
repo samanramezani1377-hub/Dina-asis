@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(FetchContent)
-set(LLAMA_CPP_TAG "19cce6919992fdffd92e0ac152caaf1e2b8f254e" CACHE STRING "Pinned llama.cpp revision with native LFM3 architecture support")
+set(LLAMA_CPP_TAG "1579b02545274244eb159d204218d8dfab37baf0" CACHE STRING "Pinned llama.cpp v1.1.1 release (includes native LFM3 architecture support)")
 set(FETCHCONTENT_QUIET OFF)
 set(FETCHCONTENT_BASE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../.cxx/fetch-content" CACHE PATH "Stable FetchContent base directory")
 set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL "Do not update pinned FetchContent dependencies")
