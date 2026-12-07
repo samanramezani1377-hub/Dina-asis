@@ -58,13 +58,17 @@ void ggml_compute_forward_silu_mul_fused(
     GGML_ASSERT(ggml_is_contiguous(silu_src) && ggml_is_contiguous(mul_src) && ggml_is_contiguous(dst_mul));
 
     const int64_t n = ggml_nelements(silu_src);
+    const int64_t chunk_size = (n + params->nth - 1) / params->nth;
+    const int64_t i0 = chunk_size * params->ith;
+    const int64_t i1 = std::min(i0 + chunk_size, n);
     const float * x = (const float *) silu_src->data;
     const float * y = (const float *) mul_src->data;
     float * out = (float *) dst_mul->data;
-    for (int64_t i = params->ith; i < n; i += params->nth) {
-        const float value = x[i];
-        const float sigmoid = 1.0f / (1.0f + std::exp(-value));
-        out[i] = (value * sigmoid) * y[i];
+    for (int64_t i = i0; i < i1; ) {
+        const int count = (int) std::min<int64_t>(i1 - i, INT_MAX);
+        ggml_vec_silu_f32(count, out + i, x + i);
+        ggml_vec_mul_f32(count, out + i, out + i, y + i);
+        i += count;
     }
 }
 
