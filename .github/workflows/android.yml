@@ -1,7 +1,7 @@
 name: Android CI
 on:
  push:
-  branches: [main, agent-assistant-prototype, 'test/**', 'lfm-3', 'lfm3-native-chat-runtime']
+  branches: [main, agent-assistant-prototype, 'test/**', 'lfm-3', 'lfm3-native-chat-runtime', 'lfm3-llama-cpp-v1.1.1']
  pull_request:
   branches: [main]
  workflow_dispatch:
