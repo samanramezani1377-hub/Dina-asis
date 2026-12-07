@@ -1715,23 +1715,36 @@ static void normalize_lfm3_thinking(common_chat_msg & message) {
     const size_t open = message.content.find(open_tag);
     const size_t close = message.content.find(close_tag);
     if (open == std::string::npos && close == std::string::npos) return;
-    if (close == std::string::npos || (open != std::string::npos && open > close)) {
-        throw std::runtime_error("LFM3 returned an incomplete or misordered thinking block");
+    if (open != std::string::npos &&
+        message.content.find(open_tag, open + open_tag.size()) != std::string::npos) {
+        throw std::runtime_error("LFM3 returned multiple thinking blocks that cannot be safely normalized");
     }
-    if (message.content.find(open_tag, open == std::string::npos ? 0 : open + open_tag.size()) != std::string::npos ||
+    if (close != std::string::npos &&
         message.content.find(close_tag, close + close_tag.size()) != std::string::npos) {
         throw std::runtime_error("LFM3 returned multiple thinking blocks that cannot be safely normalized");
     }
+    if (open != std::string::npos && close != std::string::npos && open > close) {
+        throw std::runtime_error("LFM3 returned a misordered thinking block");
+    }
+
     const size_t reasoning_start = open == std::string::npos ? 0 : open + open_tag.size();
-    const std::string reasoning = message.content.substr(reasoning_start, close - reasoning_start);
     const std::string prefix = open == std::string::npos ? std::string() : message.content.substr(0, open);
-    const std::string suffix = message.content.substr(close + close_tag.size());
+    // If generation stops before </think>, the remainder is still private reasoning.
+    // Keep it out of content; the caller will reject/retry an empty or incomplete answer.
+    const bool incomplete = open != std::string::npos && close == std::string::npos;
+    const std::string reasoning = incomplete
+        ? message.content.substr(reasoning_start)
+        : message.content.substr(reasoning_start, close - reasoning_start);
+    const std::string suffix = (close == std::string::npos)
+        ? std::string()
+        : message.content.substr(close + close_tag.size());
     if (!message.reasoning_content.empty() && !reasoning.empty()) message.reasoning_content += "\n";
     message.reasoning_content += reasoning;
     message.content = prefix + suffix;
     append_native_trace((std::string("NATIVE_CHAT_THINKING_NORMALIZED reasoningChars=") +
         std::to_string(reasoning.size()) + " contentChars=" +
-        std::to_string(message.content.size())).c_str());
+        std::to_string(message.content.size()) + " incomplete=" +
+        (incomplete ? "1" : "0")).c_str());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -1759,7 +1772,7 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeChatTemplateInfo(
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeFormatChat(
-        JNIEnv *env, jclass, jstring jmessages, jstring jtools, jboolean add_assistant) {
+        JNIEnv *env, jclass, jstring jmessages, jstring jtools, jboolean add_assistant, jboolean enable_thinking) {
     std::lock_guard<std::mutex> runtime_lock(g_native_runtime_mutex);
     if (!g_model || !jmessages) return env->NewStringUTF("");
     const char * raw = env->GetStringUTFChars(jmessages, nullptr);
@@ -1790,7 +1803,7 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeFormatChat(
             inputs.tools = common_chat_tools_parse_oaicompat(tools_json);
         }
         inputs.add_generation_prompt = add_assistant == JNI_TRUE;
-        inputs.enable_thinking = true;
+        inputs.enable_thinking = enable_thinking == JNI_TRUE;
         inputs.use_jinja = true;
         const auto formatted = common_chat_templates_apply(templates.get(), inputs).prompt.str();
         if (formatted.empty()) throw std::runtime_error("The GGUF chat template produced an empty prompt");
@@ -1804,7 +1817,7 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeFormatChat(
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeParseAssistantOutput(
-        JNIEnv *env, jclass, jstring joutput, jstring jtools) {
+        JNIEnv *env, jclass, jstring joutput, jstring jtools, jboolean enable_thinking) {
     std::lock_guard<std::mutex> runtime_lock(g_native_runtime_mutex);
     if (!g_model || !joutput) return env->NewStringUTF("{\"error\":\"No model is loaded or output is null\"}");
     const char * raw = env->GetStringUTFChars(joutput, nullptr);
@@ -1832,7 +1845,7 @@ Java_com_woogit_aicore_runtime_android_NativeLlamaCpp_nativeParseAssistantOutput
             inputs.tools = common_chat_tools_parse_oaicompat(tools_json);
         }
         inputs.add_generation_prompt = true;
-        inputs.enable_thinking = true;
+        inputs.enable_thinking = enable_thinking == JNI_TRUE;
         inputs.use_jinja = true;
         common_chat_session session(templates.get(), vocab, inputs);
         const common_chat_input tokenized = common_chat_input_tokenize(vocab, output);
