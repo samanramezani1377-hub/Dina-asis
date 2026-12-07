@@ -110,6 +110,26 @@ static int ggml_cpu_fusion_skip_count(
         }
     }
 
+    if (node->op == GGML_OP_SILU && node_n + 1 < cgraph->n_nodes) {
+        const enum ggml_op fuse_ops[] = { GGML_OP_SILU, GGML_OP_MUL };
+        if (ggml_can_fuse(cgraph, node_n, fuse_ops, 2)) {
+            struct ggml_tensor * mul_node = cgraph->nodes[node_n + 1];
+            const struct ggml_tensor * mul_src = (mul_node->src[0] == node)
+                ? mul_node->src[1] : mul_node->src[0];
+            const struct ggml_tensor * silu_src = node->src[0];
+            if (silu_src->type == GGML_TYPE_F32 &&
+                mul_src->type == GGML_TYPE_F32 &&
+                mul_node->type == GGML_TYPE_F32 &&
+                ggml_are_same_shape(silu_src, mul_src) &&
+                ggml_are_same_shape(silu_src, mul_node) &&
+                ggml_is_contiguous(silu_src) &&
+                ggml_is_contiguous(mul_src) &&
+                ggml_is_contiguous(mul_node)) {
+                return 1;
+            }
+        }
+    }
+
     return 0;
 }
 
@@ -197,7 +217,13 @@ static int ggml_cpu_try_fuse_ops(
         const struct ggml_compute_params * params,
         const int planned_skip) {
     if (planned_skip <= 0) {
-        return 0;
+        if (node->op == GGML_OP_SILU && planned_skip == 1) {
+        struct ggml_tensor * mul_node = cgraph->nodes[node_n + 1];
+        ggml_compute_forward_silu_mul_fused(params, node, mul_node);
+        return 1;
+    }
+
+    return 0;
     }
 
     struct ggml_tensor * node = cgraph->nodes[node_n];
