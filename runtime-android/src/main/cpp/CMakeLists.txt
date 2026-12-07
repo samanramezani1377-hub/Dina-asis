@@ -6,10 +6,10 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(FetchContent)
-set(LLAMA_CPP_TAG "v1.1.1" CACHE STRING "Pinned stable llama.cpp v1.1.1 release (resolves to 1579b02545274244eb159d204218d8dfab37baf0)")
-set(LLAMA_CPP_REVISION "1579b02545274244eb159d204218d8dfab37baf0" CACHE STRING "Resolved immutable llama.cpp v1.1.1 commit")
+set(LLAMA_CPP_TAG "v1.1.1" CACHE STRING "Pinned stable llama.cpp v1.1.1 release (resolves to 1579b02545274244eb159d204218d8dfab37baf0)" FORCE)
+set(LLAMA_CPP_REVISION "1579b02545274244eb159d204218d8dfab37baf0" CACHE STRING "Resolved immutable llama.cpp v1.1.1 commit" FORCE)
 set(FETCHCONTENT_QUIET OFF)
-set(FETCHCONTENT_BASE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../.cxx/fetch-content" CACHE PATH "Stable FetchContent base directory")
+set(FETCHCONTENT_BASE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../.cxx/fetch-content-${LLAMA_CPP_TAG}" CACHE PATH "Version-isolated FetchContent base directory" FORCE)
 set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL "Do not update pinned FetchContent dependencies")
 
 FetchContent_Declare(
