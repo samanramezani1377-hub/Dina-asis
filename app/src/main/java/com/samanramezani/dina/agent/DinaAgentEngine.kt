@@ -362,7 +362,6 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
                 )
                 while (review.optString("decision") == "REVIEW_ERROR" && finalReviewAttempts < 3) {
                     finalReviewAttempts++
-                    val previousError = review.optJSONArray("issues")?.optString(0)
                     review = reviewFinalResult(
                         request, candidateFinalAnswer.orEmpty(), "CANDIDATE_FINAL",
                         planned, executed, tools, reviewerHistory = reviewerHistory
@@ -502,8 +501,8 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
     }
 
     /**
-     * A fresh, one-shot review inference. It receives only the original request and the
-     * final execution evidence; no LFM3 conversation/history is passed to this prompt.
+     * An independent reviewer session for one candidate. Only retries inside this
+     * candidate review are retained; agent history and other candidates are never included.
      * The currently loaded GGUF is reused because this runtime exposes one native model slot.
      */
     private suspend fun reviewFinalResult(
