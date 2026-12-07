@@ -512,7 +512,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             .put("executed_steps", JSONArray(executed))
             .put("simulation_only", true).put("real_accounting_system_touched", false)
         val reviewerMessages = ReviewerOutputContract.buildMessages(evidence, previousFormatError)
-        val prompt = NativeLlamaCpp.formatChat(reviewerMessages, addAssistant = true)
+        val prompt = NativeLlamaCpp.formatChat(reviewerMessages, addAssistant = true, enableThinking = false)
         val started = System.currentTimeMillis()
         val raw = StringBuilder()
         var stats: NativeGenerationStats? = null
@@ -520,13 +520,13 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
         return try {
             val reviewerSystemPrefixTokens = systemPrefixTokenCount(prompt)
             logs.info("KV cache reviewer؛ persistentSystemPrefixTokens=$reviewerSystemPrefixTokens")
-            NativeLlamaCpp.generate(prompt, 1024, 0.0f, 1, 1.0f, 0.0f,
+            NativeLlamaCpp.generate(prompt, 1536, 0.0f, 1, 1.0f, 0.0f,
                 presencePenalty = 0.0f,
                 cachePrefixTokens = reviewerSystemPrefixTokens,
                 onStats = { stats = it }).collect { raw.append(it) }
             stats?.let { logActualKvCache("Reviewer $reviewStage", it) }
             val text = raw.toString()
-            val parsedMessage = NativeLlamaCpp.parseAssistantOutput(text)
+            val parsedMessage = NativeLlamaCpp.parseAssistantOutput(text, enableThinking = false)
             reviewerParsedContent = parsedMessage.content
             require(parsedMessage.toolCalls.isEmpty()) { "Reviewer must return JSON content, not a tool call." }
             val parsed = ReviewerOutputContract.parseAndValidate(parsedMessage.content)
