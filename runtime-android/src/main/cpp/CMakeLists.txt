@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(FetchContent)
 set(LLAMA_CPP_TAG "v1.1.1" CACHE STRING "Pinned stable llama.cpp v1.1.1 release (resolves to 1579b02545274244eb159d204218d8dfab37baf0)")
+set(LLAMA_CPP_REVISION "1579b02545274244eb159d204218d8dfab37baf0" CACHE STRING "Resolved immutable llama.cpp v1.1.1 commit")
 set(FETCHCONTENT_QUIET OFF)
 set(FETCHCONTENT_BASE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../.cxx/fetch-content" CACHE PATH "Stable FetchContent base directory")
 set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL "Do not update pinned FetchContent dependencies")
@@ -199,7 +200,7 @@ target_link_options(ai_chat_runtime PRIVATE
 target_link_libraries(ai_chat_runtime PRIVATE llama llama-common ggml-opencl android log OpenCL)
 
 target_compile_definitions(ai_chat_runtime PRIVATE
-    AI_CHAT_LLAMA_CPP_SHA="${LLAMA_CPP_TAG}"
+    AI_CHAT_LLAMA_CPP_SHA="${LLAMA_CPP_REVISION}"
     AI_CHAT_GPU_BACKEND_OPENCL=1
     AI_CHAT_GPU_BACKEND_VULKAN=0
     AI_CHAT_GGML_OPENMP_ENABLED=1
