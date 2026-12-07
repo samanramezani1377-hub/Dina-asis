@@ -6,6 +6,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReviewerOutputContractTest {
+    @Test fun continuationCacheRequiresAnExactSerializedPrefix() {
+        assertTrue(isExactContinuationPrefix("system+evidence", "system+evidence+assistant+retry"))
+        assertFalse(isExactContinuationPrefix("system+assistant", "system+evidence+assistant+retry"))
+        assertFalse(isExactContinuationPrefix("", "system+evidence+assistant"))
+    }
+
     private fun valid(decision: String = "APPROVE"): String = when (decision) {
         "APPROVE" -> """{"decision":"APPROVE","execution_consistent":true,"corrected_final_answer":"فاکتور آزمایشی با مبلغ ۶۱٬۸۰۰٬۰۰۰ تومان آماده شد.","issues":[],"reason":"عملیات با درخواست و شواهد مطابقت دارد.","evidence_checked":["درخواست اصلی","نتیجه ابزارها","فاکتور فعلی"],"retry_instruction":""}"""
         "REVISE" -> """{"decision":"REVISE","execution_consistent":true,"corrected_final_answer":"فاکتور به‌صورت آزمایشی ساخته شد و هنوز ارسال نشده است.","issues":[],"reason":"فقط متن پاسخ نیاز به اصلاح داشت.","evidence_checked":["درخواست اصلی","وضعیت فاکتور"],"retry_instruction":""}"""
