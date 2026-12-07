@@ -224,19 +224,18 @@ static int ggml_cpu_try_fuse_ops(
         const struct ggml_compute_params * params,
         const int planned_skip) {
     if (planned_skip <= 0) {
-        if (node->op == GGML_OP_SILU && planned_skip == 1) {
-        struct ggml_tensor * mul_node = cgraph->nodes[node_n + 1];
-        ggml_compute_forward_silu_mul_fused(params, node, mul_node);
-        return 1;
-    }
-
-    return 0;
+        return 0;
     }
 
     struct ggml_tensor * node = cgraph->nodes[node_n];
     if (node->op == GGML_OP_RMS_NORM && planned_skip == 1) {
         struct ggml_tensor * mul_node = cgraph->nodes[node_n + 1];
         ggml_compute_forward_rms_norm_mul_fused(params, node, mul_node);
+        return 1;
+    }
+    if (node->op == GGML_OP_SILU && planned_skip == 1) {
+        struct ggml_tensor * mul_node = cgraph->nodes[node_n + 1];
+        ggml_compute_forward_silu_mul_fused(params, node, mul_node);
         return 1;
     }
 
@@ -287,7 +286,7 @@ if (NOT _source MATCHES "AI_CHAT_GRAPH_PLAN_PREPARED")
 
     const char * graph_opt_trace = getenv("GGML_CPU_GRAPH_OPT_TRACE");
     if (graph_opt_trace && atoi(graph_opt_trace) == 1) {
-        GGML_LOG_INFO("ggml_cpu: graph-opt nodes=%d fused_patterns=%d skipped_nodes=%d\\n",
+        GGML_LOG_INFO("ggml_cpu: graph-opt nodes=%d fused_patterns=%d skipped_nodes=%d\n",
             cgraph->n_nodes, fusion_candidates, fusion_nodes_skipped);
     }
 
