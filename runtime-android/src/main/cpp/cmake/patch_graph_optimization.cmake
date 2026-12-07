@@ -262,6 +262,8 @@ if (NOT _source MATCHES "AI_CHAT_GRAPH_PLAN_PREPARED")
 
     // AI_CHAT_GRAPH_PLAN_PREPARED: construct the immutable per-invocation fusion map.
     uint8_t * fusion_plan = NULL;
+    int fusion_candidates = 0;
+    int fusion_nodes_skipped = 0;
     if (cplan->fusion_plan_size == (size_t) cgraph->n_nodes &&
         cplan->fusion_plan_size > 0 && cplan->work_data &&
         cplan->fusion_plan_offset <= cplan->work_size &&
@@ -276,10 +278,17 @@ if (NOT _source MATCHES "AI_CHAT_GRAPH_PLAN_PREPARED")
             const int skip = ggml_cpu_fusion_skip_count(cgraph, i, cplan);
             if (skip > 0) {
                 fusion_plan[i] = (uint8_t) skip;
+                ++fusion_candidates;
+                fusion_nodes_skipped += skip;
                 i += skip;
             }
         }
-        
+    }
+
+    const char * graph_opt_trace = getenv("GGML_CPU_GRAPH_OPT_TRACE");
+    if (graph_opt_trace && atoi(graph_opt_trace) == 1) {
+        GGML_LOG_INFO("ggml_cpu: graph-opt nodes=%d fused_patterns=%d skipped_nodes=%d\\n",
+            cgraph->n_nodes, fusion_candidates, fusion_nodes_skipped);
     }
 
     int n_threads]=])
