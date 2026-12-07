@@ -38,6 +38,9 @@ if (NOT _ops_header MATCHES "ggml_compute_forward_silu_mul_fused")
     file(WRITE "${_ggml_ops_header}" "${_ops_header}")
 
     file(READ "${_ggml_ops_source}" _ops_source)
+    if (NOT _ops_source MATCHES "#include <climits>")
+        string(REPLACE "#include <cmath>" "#include <cmath>\n#include <climits>" _ops_source "${_ops_source}")
+    endif()
     set(_silu_anchor "// ggml_compute_forward_leaky_relu")
     set(_silu_kernel [=[
  // Fused SiLU + MUL: dst = silu(silu_input) * mul_input.
