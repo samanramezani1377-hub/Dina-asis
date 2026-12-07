@@ -99,7 +99,7 @@ endif()
 # Replace runtime pattern matching with execution of the precomputed decision.
 if (NOT _source MATCHES "planned_skip <= 0")
     set(_old_fuse [=[// Try to fuse the current node with subsequent nodes for better performance.
- // Returns the number of nodes skipped by fusion (>=1), or 0 if no fusion was applied.
+// Returns the number of nodes skipped by fusion (>=1), or 0 if no fusion was applied.
 static bool ggml_cpu_disable_fusion = false;  // initialized once in ggml_cpu_init(), read-only afterwards
 
 static int ggml_cpu_try_fuse_ops(
@@ -162,7 +162,7 @@ static int ggml_cpu_try_fuse_ops(
 endif()
 
 # Build the fusion plan once per graph invocation, before any worker thread starts.
-if (NOT _source MATCHES "GGML_CPU_GRAPH_PLAN")
+if (NOT _source MATCHES "AI_CHAT_GRAPH_PLAN_PREPARED")
     set(_compute_anchor [=[    GGML_ASSERT(cplan);
     GGML_ASSERT(cplan->n_threads > 0);
     GGML_ASSERT(cplan->work_size == 0 || cplan->work_data != NULL);
@@ -172,7 +172,7 @@ if (NOT _source MATCHES "GGML_CPU_GRAPH_PLAN")
     GGML_ASSERT(cplan->n_threads > 0);
     GGML_ASSERT(cplan->work_size == 0 || cplan->work_data != NULL);
 
-    uint8_t * fusion_plan = NULL;
+    // AI_CHAT_GRAPH_PLAN_PREPARED: construct the immutable per-invocation fusion map.\n    uint8_t * fusion_plan = NULL;
     if (cplan->fusion_plan_size == (size_t) cgraph->n_nodes &&
         cplan->fusion_plan_size > 0 && cplan->work_data &&
         cplan->fusion_plan_offset <= cplan->work_size &&
