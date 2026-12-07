@@ -242,12 +242,12 @@ object NativeLlamaCpp {
         NativeChatTemplateInfo.fromJson(nativeChatTemplateInfo())
 
     /** Format typed messages using the active GGUF chat template, not hand-built markers. */
-    fun formatChat(messages: List<NativeChatMessage>, addAssistant: Boolean = true, toolsJson: String = "[]"): String {
+    fun formatChat(messages: List<NativeChatMessage>, addAssistant: Boolean = true, toolsJson: String = "[]", enableThinking: Boolean = true): String {
         require(messages.isNotEmpty()) { "At least one chat message is required." }
         val payload = org.json.JSONArray().apply {
             messages.forEach { put(it.toJsonObject()) }
         }.toString()
-        val formatted = nativeFormatChat(payload, toolsJson, addAssistant)
+        val formatted = nativeFormatChat(payload, toolsJson, addAssistant, enableThinking)
         if (formatted.isBlank()) throw IllegalStateException("Native chat template returned an empty prompt.")
         if (formatted.startsWith("{")) {
             val error = runCatching { org.json.JSONObject(formatted).optString("error") }.getOrNull()
@@ -257,9 +257,9 @@ object NativeLlamaCpp {
     }
 
     /** Parse a complete assistant turn through llama.cpp's common_chat_session parser. */
-    fun parseAssistantOutput(raw: String, toolsJson: String = "[]"): NativeAssistantMessage {
+    fun parseAssistantOutput(raw: String, toolsJson: String = "[]", enableThinking: Boolean = true): NativeAssistantMessage {
         require(raw.isNotBlank()) { "Assistant output is empty." }
-        return NativeAssistantMessage.fromJson(nativeParseAssistantOutput(raw, toolsJson))
+        return NativeAssistantMessage.fromJson(nativeParseAssistantOutput(raw, toolsJson, enableThinking))
     }
 
     fun countTokens(prompt: String): Int = nativeCountTokens(prompt)
@@ -334,8 +334,8 @@ object NativeLlamaCpp {
     @JvmStatic private external fun nativeInstallFatalHandlers()
     @JvmStatic private external fun nativeLoad(path: String, contextLength: Int, gpuLayers: Int, draftPath: String?): Int
     @JvmStatic private external fun nativeChatTemplateInfo(): String
-    @JvmStatic private external fun nativeFormatChat(messagesJson: String, toolsJson: String, addAssistant: Boolean): String
-    @JvmStatic private external fun nativeParseAssistantOutput(output: String, toolsJson: String): String
+    @JvmStatic private external fun nativeFormatChat(messagesJson: String, toolsJson: String, addAssistant: Boolean, enableThinking: Boolean): String
+    @JvmStatic private external fun nativeParseAssistantOutput(output: String, toolsJson: String, enableThinking: Boolean): String
     @JvmStatic private external fun nativeCountTokens(prompt: String): Int
     @JvmStatic private external fun nativeGenerate(prompt: String, maxTokens: Int, temperature: Float, topK: Int, topP: Float, minP: Float, presencePenalty: Float, cachePrefixTokens: Int, continuationPrefixTokens: Int, listener: TokenListener): Int
     @JvmStatic private external fun nativeStop()
