@@ -99,6 +99,14 @@ set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
 
 FetchContent_MakeAvailable(llama_cpp)
 
+# Generic graph-level CPU optimization. This patch is applied to the pinned upstream
+# ggml sources at configure time and only schedules fused kernels already implemented
+# and guarded by upstream type/shape checks.
+option(AI_CHAT_GRAPH_OPTIMIZATION "Enable generic ggml CPU graph fusion planning" ON)
+if (AI_CHAT_GRAPH_OPTIMIZATION)
+    include("${CMAKE_CURRENT_LIST_DIR}/cmake/patch_graph_optimization.cmake")
+endif()
+
 # Do not silently ship a build where OpenMP was requested but FindOpenMP could
 # not enable it. This also catches NDK/runtime-linking regressions during CI.
 if (NOT GGML_OPENMP_ENABLED)
@@ -206,6 +214,7 @@ target_compile_definitions(ai_chat_runtime PRIVATE
     AI_CHAT_GGML_OPENMP_ENABLED=1
     AI_CHAT_GGML_CPU_KLEIDIAI_ENABLED=1
     AI_CHAT_CPU_ARM_BASELINE="armv8-a"
+    AI_CHAT_GRAPH_OPTIMIZATION_ENABLED=$<BOOL:${AI_CHAT_GRAPH_OPTIMIZATION}>
 )
 
 if (ANDROID)
