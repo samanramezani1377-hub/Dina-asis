@@ -22,6 +22,61 @@ endif()
 
 file(READ "${_ggml_cpu_source}" _source)
 
+# Add a generic F32 SiLU + MUL fused kernel. This covers the elementwise
+# activation/multiply tail of SwiGLU-style FFN blocks; matrix products remain separate.
+set(_ggml_ops_header "${llama_cpp_SOURCE_DIR}/ggml/src/ggml-cpu/ops.h")
+set(_ggml_ops_source "${llama_cpp_SOURCE_DIR}/ggml/src/ggml-cpu/ops.cpp")
+file(READ "${_ggml_ops_header}" _ops_header)
+if (NOT _ops_header MATCHES "ggml_compute_forward_silu_mul_fused")
+    set(_ops_header_anchor "void ggml_compute_forward_rms_norm_mul_fused(const struct ggml_compute_params * params, struct ggml_tensor * dst_rms_norm, struct ggml_tensor * dst_mul);")
+    set(_ops_header_replacement "${_ops_header_anchor}\nvoid ggml_compute_forward_silu_mul_fused(const struct ggml_compute_params * params, struct ggml_tensor * dst_silu, struct ggml_tensor * dst_mul);")
+    string(FIND "${_ops_header}" "${_ops_header_anchor}" _ops_header_pos)
+    if (_ops_header_pos EQUAL -1)
+        message(FATAL_ERROR "Graph optimization patch: ops.h fused-kernel declaration anchor not found")
+    endif()
+    string(REPLACE "${_ops_header_anchor}" "${_ops_header_replacement}" _ops_header "${_ops_header}")
+    file(WRITE "${_ggml_ops_header}" "${_ops_header}")
+
+    file(READ "${_ggml_ops_source}" _ops_source)
+    set(_silu_anchor "// ggml_compute_forward_leaky_relu")
+    set(_silu_kernel [=[
+ // Fused SiLU + MUL: dst = silu(silu_input) * mul_input.
+ // Restrict to contiguous F32 tensors with identical shapes; all other cases
+ // use the upstream reference operations.
+void ggml_compute_forward_silu_mul_fused(
+        const ggml_compute_params * params,
+        ggml_tensor * dst_silu,
+        ggml_tensor * dst_mul) {
+    GGML_ASSERT(dst_silu != nullptr && dst_mul != nullptr);
+    GGML_ASSERT(dst_mul->src[0] == dst_silu || dst_mul->src[1] == dst_silu);
+    const ggml_tensor * silu_src = dst_silu->src[0];
+    const ggml_tensor * mul_src = (dst_mul->src[0] == dst_silu) ? dst_mul->src[1] : dst_mul->src[0];
+    GGML_ASSERT(silu_src->type == GGML_TYPE_F32);
+    GGML_ASSERT(mul_src->type == GGML_TYPE_F32 && dst_mul->type == GGML_TYPE_F32);
+    GGML_ASSERT(ggml_are_same_shape(silu_src, mul_src));
+    GGML_ASSERT(ggml_are_same_shape(silu_src, dst_mul));
+    GGML_ASSERT(ggml_is_contiguous(silu_src) && ggml_is_contiguous(mul_src) && ggml_is_contiguous(dst_mul));
+
+    const int64_t n = ggml_nelements(silu_src);
+    const float * x = (const float *) silu_src->data;
+    const float * y = (const float *) mul_src->data;
+    float * out = (float *) dst_mul->data;
+    for (int64_t i = params->ith; i < n; i += params->nth) {
+        const float value = x[i];
+        const float sigmoid = 1.0f / (1.0f + std::exp(-value));
+        out[i] = (value * sigmoid) * y[i];
+    }
+}
+
+]=])
+    string(FIND "${_ops_source}" "${_silu_anchor}" _silu_pos)
+    if (_silu_pos EQUAL -1)
+        message(FATAL_ERROR "Graph optimization patch: SiLU insertion anchor not found")
+    endif()
+    string(REPLACE "${_silu_anchor}" "${_silu_kernel}\n${_silu_anchor}" _ops_source "${_ops_source}")
+    file(WRITE "${_ggml_ops_source}" "${_ops_source}")
+endif()
+
 # Move the fusion-disable flag and the conservative pattern matcher ahead of graph planning.
 if (NOT _source MATCHES "ggml_cpu_fusion_skip_count")
     set(_plan_anchor "struct ggml_cplan ggml_graph_plan(")
