@@ -172,7 +172,8 @@ if (NOT _source MATCHES "AI_CHAT_GRAPH_PLAN_PREPARED")
     GGML_ASSERT(cplan->n_threads > 0);
     GGML_ASSERT(cplan->work_size == 0 || cplan->work_data != NULL);
 
-    // AI_CHAT_GRAPH_PLAN_PREPARED: construct the immutable per-invocation fusion map.\n    uint8_t * fusion_plan = NULL;
+    // AI_CHAT_GRAPH_PLAN_PREPARED: construct the immutable per-invocation fusion map.
+    uint8_t * fusion_plan = NULL;
     if (cplan->fusion_plan_size == (size_t) cgraph->n_nodes &&
         cplan->fusion_plan_size > 0 && cplan->work_data &&
         cplan->fusion_plan_offset <= cplan->work_size &&
@@ -203,7 +204,7 @@ endif()
 
 # Worker threads now consume the precomputed byte map; retain a conservative fallback
 # for callers that construct a legacy/manual ggml_cplan.
-if (NOT _source MATCHES "fusion_plan\[node_n\]")
+if (NOT _source MATCHES "Consume the precomputed fusion decision")
     set(_call_anchor [=[        // TODO: move fused-op detection into ggml_graph_plan so fusion decisions are made once at planning time
         // Try fused ops, fall back to normal compute
         const int n_fused = ggml_cpu_try_fuse_ops(cgraph, node_n, &params, cplan);]=])
