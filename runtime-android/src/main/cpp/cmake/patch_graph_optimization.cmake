@@ -117,8 +117,8 @@ static int ggml_cpu_fusion_skip_count(
         }
     }
 
-    if (node->op == GGML_OP_SILU && node_n + 1 < cgraph->n_nodes) {
-        const enum ggml_op fuse_ops[] = { GGML_OP_SILU, GGML_OP_MUL };
+    if (node->op == GGML_OP_UNARY && ggml_get_unary_op(node) == GGML_UNARY_OP_SILU && node_n + 1 < cgraph->n_nodes) {
+        const enum ggml_op fuse_ops[] = { GGML_OP_UNARY, GGML_OP_MUL };
         if (ggml_can_fuse(cgraph, node_n, fuse_ops, 2)) {
             struct ggml_tensor * mul_node = cgraph->nodes[node_n + 1];
             const struct ggml_tensor * mul_src = (mul_node->src[0] == node)
@@ -233,7 +233,7 @@ static int ggml_cpu_try_fuse_ops(
         ggml_compute_forward_rms_norm_mul_fused(params, node, mul_node);
         return 1;
     }
-    if (node->op == GGML_OP_SILU && planned_skip == 1) {
+    if (node->op == GGML_OP_UNARY && ggml_get_unary_op(node) == GGML_UNARY_OP_SILU && planned_skip == 1) {
         struct ggml_tensor * mul_node = cgraph->nodes[node_n + 1];
         ggml_compute_forward_silu_mul_fused(params, node, mul_node);
         return 1;
