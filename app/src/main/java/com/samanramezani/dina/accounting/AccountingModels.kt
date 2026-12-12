@@ -20,6 +20,12 @@ enum class AccountType { ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE }
 enum class AccountSide { DEBIT, CREDIT }
 enum class JournalStatus { DRAFT, POSTED, REVERSED }
 
+/** A failure carries no value; Success carries the value produced by the operation. */
+sealed class LedgerResult<out T> {
+    data class Success<T>(val value: T) : LedgerResult<T>()
+    data class Failure(val code: String, val message: String) : LedgerResult<Nothing>()
+}
+
 data class Account(
     val id: String,
     val code: String,
@@ -71,9 +77,4 @@ data class LedgerTotals(
         get() = debit.amount == credit.amount &&
             debit.currency == credit.currency &&
             debit.unit == credit.unit
-}
-
-sealed class LedgerResult {
-    data class Success<T>(val value: T) : LedgerResult()
-    data class Failure(val code: String, val message: String) : LedgerResult()
 }
