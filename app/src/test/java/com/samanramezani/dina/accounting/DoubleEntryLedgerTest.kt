@@ -102,4 +102,58 @@ class DoubleEntryLedgerTest {
         )
         assertEquals("AMOUNT_OVERFLOW", (ledger.totals(overflow) as LedgerResult.Failure).code)
     }
+
+    @Test fun trialBalanceExcludesDraftEntries() {
+        val (ledger, store) = fixture()
+        ledger.createDraft("draft", "JV-DRAFT", 20000, "Unposted opening", lines(), "owner")
+        val result = LedgerReports.trialBalance(store.accounts.values.toList(), store.entries())
+        assertTrue(result is LedgerResult.Success)
+        val report = (result as LedgerResult.Success).value
+        assertTrue(report.rows.isEmpty())
+        assertEquals(0L, report.totalDebits.amount)
+        assertEquals(0L, report.totalCredits.amount)
+        assertTrue(report.isBalanced)
+    }
+
+    @Test fun trialBalanceIncludesPostedAndReversalAndBalancesToZero() {
+        val (ledger, store) = postedLedger()
+        val before = LedgerReports.trialBalance(store.accounts.values.toList(), store.entries())
+        assertTrue(before is LedgerResult.Success)
+        val beforeReport = (before as LedgerResult.Success).value
+        assertEquals(100_000L, beforeReport.totalDebits.amount)
+        assertEquals(100_000L, beforeReport.totalCredits.amount)
+        assertEquals(2, beforeReport.rows.size)
+
+        assertTrue(ledger.reverse("j1", "j2", "JV-2", 20001, "owner") is LedgerResult.Success)
+        val after = LedgerReports.trialBalance(store.accounts.values.toList(), store.entries())
+        assertTrue(after is LedgerResult.Success)
+        val afterReport = (after as LedgerResult.Success).value
+        assertTrue(afterReport.rows.isEmpty())
+        assertEquals(0L, afterReport.totalDebits.amount)
+        assertEquals(0L, afterReport.totalCredits.amount)
+        assertTrue(afterReport.isBalanced)
+    }
+
+    @Test fun trialBalanceRejectsMissingAccountsAndMixedCurrency() {
+        val (_, store) = postedLedger()
+        val missingAccountEntry = store.entries().single().copy(
+            lines = listOf(store.entries().single().lines.first().copy(accountId = "missing"))
+        )
+        assertEquals(
+            "ACCOUNT_NOT_FOUND",
+            (LedgerReports.trialBalance(store.accounts.values.toList(), listOf(missingAccountEntry)) as LedgerResult.Failure).code
+        )
+        val mixedEntry = store.entries().single().copy(
+            lines = store.entries().single().lines.mapIndexed { index, line ->
+                if (index == 1) line.copy(
+                    debit = Money(0, "USD", MoneyUnit.TOMAN),
+                    credit = Money(100_000, "USD", MoneyUnit.TOMAN)
+                ) else line
+            }
+        )
+        assertEquals(
+            "MULTIPLE_REPORT_CURRENCIES",
+            (LedgerReports.trialBalance(store.accounts.values.toList(), listOf(mixedEntry)) as LedgerResult.Failure).code
+        )
+    }
 }
