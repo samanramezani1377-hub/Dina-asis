@@ -1,0 +1,138 @@
+package com.samanramezani.dina.agent
+
+import com.samanramezani.dina.accounting.*
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Real AI tool gateway. It uses the same AccountingWorkspace instance and domain
+ * services as the manual UI. High-impact actions are returned for human approval.
+ */
+class AccountingAgentTools(private val workspace: AccountingWorkspace) : AgentToolExecutor {
+    private val legacyInvoiceTools = SimulatedAccountingTools()
+
+    override fun currentInvoiceStatus(): String? = legacyInvoiceTools.currentInvoiceStatus()
+    override fun currentInvoiceSnapshot(): JSONObject? = legacyInvoiceTools.currentInvoiceSnapshot()
+
+    override fun execute(step: PlannedStep): ToolResult = try {
+        when (step.tool) {
+            "list_accounts" -> listAccounts()
+            "create_account" -> createAccount(step.arguments)
+            "create_journal_draft" -> createJournalDraft(step.arguments)
+            "post_journal" -> ToolResult(
+                false,
+                "برای ثبت قطعی سند، تأیید انسانی لازم است. پیش‌نویس در فهرست اسناد برنامه قابل بررسی و ثبت است.",
+                JSONObject().put("approval_required", true).put("entry_id", step.arguments.optString("entry_id"))
+            )
+            "trial_balance" -> trialBalance()
+            "general_ledger" -> generalLedger(step.arguments)
+            "create_fiscal_year" -> createFiscalYear(step.arguments)
+            "create_period" -> createPeriod(step.arguments)
+            "close_period", "reopen_period" -> ToolResult(
+                false,
+                "تغییر وضعیت دوره مالی نیازمند تأیید انسانی است؛ دوره را در بخش سال مالی انتخاب و عملیات را تأیید کنید.",
+                JSONObject().put("approval_required", true).put("requested_action", step.tool)
+            )
+            else -> legacyInvoiceTools.execute(step)
+        }
+    } catch (t: Throwable) {
+        ToolResult(false, "خطای اجرای ابزار حسابداری: ${t.message ?: "unknown"}")
+    }
+
+    private fun listAccounts(): ToolResult {
+        val array = JSONArray()
+        workspace.accounts().forEach { a ->
+            array.put(JSONObject().put("id", a.id).put("code", a.code).put("name", a.name)
+                .put("type", a.type.name).put("parent_id", a.parentId ?: JSONObject.NULL)
+                .put("active", a.isActive))
+        }
+        return ToolResult(true, "فهرست واقعی حساب‌ها دریافت شد؛ تعداد=${array.length()}.", JSONObject().put("accounts", array))
+    }
+
+    private fun createAccount(args: JSONObject): ToolResult {
+        val type = runCatching { AccountType.valueOf(args.optString("type").uppercase()) }.getOrNull()
+            ?: return ToolResult(false, "نوع حساب باید یکی از ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE باشد.")
+        val parentCode = args.optString("parent_code").takeIf { it.isNotBlank() }
+        val parent = parentCode?.let { code -> workspace.accounts().firstOrNull { it.code == code } }
+        if (parentCode != null && parent == null) return ToolResult(false, "حساب والد با کد $parentCode پیدا نشد.")
+        return when (val result = workspace.createAccount(args.optString("code"), args.optString("name"), type, parent?.id)) {
+            is LedgerResult.Success -> ToolResult(true, "حساب واقعی ایجاد شد: ${result.value.code} — ${result.value.name}.",
+                JSONObject().put("account_id", result.value.id).put("code", result.value.code).put("type", result.value.type.name))
+            is LedgerResult.Failure -> ToolResult(false, "${result.code}: ${result.message}")
+        }
+    }
+
+    private fun createJournalDraft(args: JSONObject): ToolResult {
+        val accounts = workspace.accounts()
+        val debit = accounts.firstOrNull { it.code == args.optString("debit_account_code") }
+            ?: return ToolResult(false, "حساب بدهکار پیدا نشد.")
+        val credit = accounts.firstOrNull { it.code == args.optString("credit_account_code") }
+            ?: return ToolResult(false, "حساب بستانکار پیدا نشد.")
+        val amount = args.optLong("amount_toman", 0L)
+        return when (val result = workspace.createJournalDraft(args.optString("date_iso"),
+            args.optString("description"), debit.id, credit.id, amount)) {
+            is LedgerResult.Success -> ToolResult(true, "پیش‌نویس سند واقعی ایجاد شد؛ برای ثبت قطعی به تأیید کاربر نیاز دارد.",
+                JSONObject().put("entry_id", result.value.id).put("number", result.value.number)
+                    .put("status", result.value.status.name).put("amount_toman", amount))
+            is LedgerResult.Failure -> ToolResult(false, "${result.code}: ${result.message}")
+        }
+    }
+
+    private fun trialBalance(): ToolResult = when (val result = workspace.trialBalance()) {
+        is LedgerResult.Success -> {
+            val rows = JSONArray()
+            result.value.rows.forEach { row ->
+                rows.put(JSONObject().put("account_code", row.account.code).put("account_name", row.account.name)
+                    .put("debit", row.debitBalance.amount).put("credit", row.creditBalance.amount)
+                    .put("unit", row.unit.name).put("currency", row.currency))
+            }
+            ToolResult(true, "تراز آزمایشی واقعی تهیه شد؛ متوازن=${result.value.isBalanced}.",
+                JSONObject().put("rows", rows).put("total_debits", result.value.totalDebits.amount)
+                    .put("total_credits", result.value.totalCredits.amount).put("balanced", result.value.isBalanced))
+        }
+        is LedgerResult.Failure -> ToolResult(false, "${result.code}: ${result.message}")
+    }
+
+    private fun generalLedger(args: JSONObject): ToolResult {
+        val account = workspace.accounts().firstOrNull { it.code == args.optString("account_code") }
+            ?: return ToolResult(false, "حساب موردنظر پیدا نشد.")
+        return when (val result = workspace.generalLedger(account.id,
+            args.optString("from_date_iso").takeIf { it.isNotBlank() },
+            args.optString("through_date_iso").takeIf { it.isNotBlank() })) {
+            is LedgerResult.Success -> {
+                val rows = JSONArray()
+                result.value.rows.forEach { row ->
+                    rows.put(JSONObject().put("journal_number", row.journalNumber)
+                        .put("date_epoch_day", row.dateEpochDay).put("description", row.description)
+                        .put("debit", row.debit.amount).put("credit", row.credit.amount)
+                        .put("running_balance", row.runningBalance.amount.amount)
+                        .put("balance_side", row.runningBalance.side.name))
+                }
+                ToolResult(true, "دفتر کل واقعی حساب ${account.code} دریافت شد.",
+                    JSONObject().put("account_code", account.code).put("opening_balance", result.value.openingBalance.amount.amount)
+                        .put("rows", rows).put("closing_balance", result.value.closingBalance.amount.amount)
+                        .put("closing_side", result.value.closingBalance.side.name))
+            }
+            is LedgerResult.Failure -> ToolResult(false, "${result.code}: ${result.message}")
+        }
+    }
+
+    private fun createFiscalYear(args: JSONObject): ToolResult =
+        when (val result = workspace.createFiscalYear(args.optString("name"),
+            args.optString("start_date_iso"), args.optString("end_date_iso"))) {
+            is LedgerResult.Success -> ToolResult(true, "سال مالی ایجاد شد.",
+                JSONObject().put("fiscal_year_id", result.value.id).put("name", result.value.name))
+            is LedgerResult.Failure -> ToolResult(false, "${result.code}: ${result.message}")
+        }
+
+    private fun createPeriod(args: JSONObject): ToolResult {
+        val year = workspace.fiscalYears().firstOrNull { it.name == args.optString("fiscal_year_name") }
+            ?: return ToolResult(false, "سال مالی موردنظر پیدا نشد.")
+        return when (val result = workspace.createPeriod(year.id, args.optString("name"),
+            args.optString("start_date_iso"), args.optString("end_date_iso"))) {
+            is LedgerResult.Success -> ToolResult(true, "دوره حسابداری ایجاد شد.",
+                JSONObject().put("period_id", result.value.id).put("name", result.value.name))
+            is LedgerResult.Failure -> ToolResult(false, "${result.code}: ${result.message}")
+        }
+    }
+}
