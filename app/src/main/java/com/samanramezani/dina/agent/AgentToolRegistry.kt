@@ -40,6 +40,11 @@ object AgentToolRegistry {
             "channel" to stringField("Optional simulated delivery channel.")
         )),
         Spec("list_accounts", "Read the actual chart of accounts from the accounting database.", linkedMapOf()),
+        Spec("list_journals", "Read actual journal entries and their statuses from the local ledger, including drafts waiting for human posting approval.", linkedMapOf()),
+        Spec("set_account_status", "Activate or deactivate an existing account by code. The accounting service validates hierarchy constraints.", linkedMapOf(
+            "account_code" to stringField("Existing account code."),
+            "active" to stringField("Use true or false.")
+        ), listOf("account_code", "active")),
         Spec("create_account", "Create a real chart-of-accounts entry. Use one of ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE. parent_code is optional.", linkedMapOf(
             "code" to stringField("Unique account code."),
             "name" to stringField("Account name."),
@@ -80,7 +85,13 @@ object AgentToolRegistry {
         Spec("reopen_period", "Reopen a closed accounting period in an open fiscal year.", linkedMapOf(
             "period_name" to stringField("Period name."),
             "fiscal_year_name" to stringField("Fiscal year name.")
-        ), listOf("period_name", "fiscal_year_name"))
+        ), listOf("period_name", "fiscal_year_name")),
+        Spec("close_fiscal_year", "Request closing a fiscal year. Final execution requires human approval after every period is closed.", linkedMapOf(
+            "fiscal_year_name" to stringField("Fiscal year name.")
+        ), listOf("fiscal_year_name")),
+        Spec("reopen_fiscal_year", "Request reopening a closed fiscal year. Final execution requires human approval.", linkedMapOf(
+            "fiscal_year_name" to stringField("Fiscal year name.")
+        ), listOf("fiscal_year_name"))
     )
 
     fun names(): Set<String> = specs.map { it.name }.toSet()
