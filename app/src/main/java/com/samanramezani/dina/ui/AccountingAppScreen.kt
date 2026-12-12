@@ -159,9 +159,14 @@ private fun AccountsPage(
         Text("کدینگ حساب‌ها (${accounts.size})", style = MaterialTheme.typography.subtitle1)
         LazyColumn(Modifier.weight(1f)) {
             items(accounts, key = { it.id }) { a ->
-                ListItem(text = { Text("${a.code} — ${a.name}") },
-                    secondaryText = { Text("${a.type} | ${if (a.isActive) "فعال" else "غیرفعال"}") })
-                Divider()
+                Column(Modifier.fillMaxWidth()) {
+                    ListItem(text = { Text("${a.code} — ${a.name}") },
+                        secondaryText = { Text("${a.type} | ${if (a.isActive) "فعال" else "غیرفعال"}") })
+                    TextButton(onClick = { onActive(a.id, !a.isActive) }) {
+                        Text(if (a.isActive) "غیرفعال‌سازی حساب" else "فعال‌سازی حساب")
+                    }
+                    Divider()
+                }
             }
         }
     }
