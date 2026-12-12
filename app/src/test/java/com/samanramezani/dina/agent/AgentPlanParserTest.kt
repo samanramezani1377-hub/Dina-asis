@@ -191,4 +191,32 @@ class AgentPlanParserTest {
         AgentPlanParser.parse(NativeAssistantMessage("assistant", """{"steps":[]}""", "", emptyList()))
     }
 
+
+    @Test fun exposesLiveAccountingToolsForSharedManualAndAiWorkspace() {
+        val names = AgentToolRegistry.names()
+        listOf(
+            "list_accounts", "list_journals", "set_account_status", "create_account",
+            "create_journal_draft", "post_journal", "trial_balance", "general_ledger",
+            "create_fiscal_year", "create_period", "close_period", "reopen_period",
+            "close_fiscal_year", "reopen_fiscal_year"
+        ).forEach { assertTrue("Missing tool: $it", it in names) }
+    }
+
+    @Test fun validatesLiveJournalDraftToolArgumentsAndPositiveTomanAmount() {
+        val valid = PlannedStep("1", "create_journal_draft", org.json.JSONObject()
+            .put("date_iso", "2026-12-12")
+            .put("description", "هزینه حمل")
+            .put("debit_account_code", "5000")
+            .put("credit_account_code", "1000")
+            .put("amount_toman", 250000L))
+        assertNull(AgentToolRegistry.validate(valid))
+
+        val invalid = PlannedStep("2", "create_journal_draft", org.json.JSONObject()
+            .put("date_iso", "2026-12-12")
+            .put("description", "هزینه حمل")
+            .put("debit_account_code", "5000")
+            .put("credit_account_code", "1000")
+            .put("amount_toman", 0L))
+        assertNotNull(AgentToolRegistry.validate(invalid))
+    }
 }
