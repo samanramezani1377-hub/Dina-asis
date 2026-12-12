@@ -1,7 +1,7 @@
 name: Android CI
 on:
  push:
-  branches: [main, agent-assistant-prototype, 'test/**', 'lfm-3', 'lfm3-native-chat-runtime']
+  branches: [main, agent-assistant-prototype, 'test/**', 'lfm-3', 'lfm3-native-chat-runtime', 'feature/**']
  pull_request:
   branches: [main]
  workflow_dispatch:
@@ -40,6 +40,6 @@ jobs:
       test "$abis" = "arm64-v8a"
    - uses: actions/upload-artifact@v4
      with:
-      name: dina-agent-test-debug-apk
+      name: dina-accounting-debug-apk
       path: app/build/outputs/apk/debug/app-debug.apk
       retention-days: 7
