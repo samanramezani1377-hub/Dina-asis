@@ -69,6 +69,7 @@ class AccountingWorkspace(context: Context) {
             ?: return LedgerResult.Failure("INVALID_START_DATE", "تاریخ شروع معتبر نیست؛ YYYY-MM-DD وارد کنید.")
         val end = runCatching { LocalDate.parse(endIso.trim()).toEpochDay() }.getOrNull()
             ?: return LedgerResult.Failure("INVALID_END_DATE", "تاریخ پایان معتبر نیست؛ YYYY-MM-DD وارد کنید.")
+        if (name.isBlank() || start > end) return LedgerResult.Failure("INVALID_FISCAL_YEAR", "نام و بازه معتبر سال مالی الزامی است.")
         return calendar.createFiscalYear(FiscalYear(UUID.randomUUID().toString(), name.trim(), start, end))
     }
 
@@ -77,11 +78,15 @@ class AccountingWorkspace(context: Context) {
             ?: return LedgerResult.Failure("INVALID_START_DATE", "تاریخ شروع معتبر نیست؛ YYYY-MM-DD وارد کنید.")
         val end = runCatching { LocalDate.parse(endIso.trim()).toEpochDay() }.getOrNull()
             ?: return LedgerResult.Failure("INVALID_END_DATE", "تاریخ پایان معتبر نیست؛ YYYY-MM-DD وارد کنید.")
+        if (name.isBlank() || start > end) return LedgerResult.Failure("INVALID_PERIOD", "نام و بازه معتبر دوره الزامی است.")
         return calendar.createPeriod(AccountingPeriod(UUID.randomUUID().toString(), yearId, name.trim(), start, end))
     }
 
+    fun setAccountActive(accountId: String, active: Boolean) = catalog.setActive(accountId, active)
     fun closePeriod(periodId: String) = calendar.closePeriod(periodId, "local-user")
     fun reopenPeriod(periodId: String) = calendar.reopenPeriod(periodId, "local-user")
+    fun closeFiscalYear(yearId: String) = calendar.closeFiscalYear(yearId, "local-user")
+    fun reopenFiscalYear(yearId: String) = calendar.reopenFiscalYear(yearId, "local-user")
 
     fun trialBalance() = LedgerReports.trialBalance(accounts(), entries())
     fun generalLedger(accountId: String, fromIso: String? = null, throughIso: String? = null): LedgerResult<GeneralLedgerReport> {
