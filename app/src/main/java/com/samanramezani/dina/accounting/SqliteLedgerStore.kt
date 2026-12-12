@@ -10,7 +10,7 @@ import android.database.sqlite.SQLiteOpenHelper
  * Durable local ledger store. Posted journal entries are immutable through this API.
  * Posting and reversal each run in a single SQLite transaction.
  */
-class SqliteLedgerStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION), LedgerStore {
+class SqliteLedgerStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION), LedgerStore, AccountCatalogStore {
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
@@ -60,7 +60,7 @@ class SqliteLedgerStore(context: Context) : SQLiteOpenHelper(context, DATABASE_N
         throw IllegalStateException("No migration path from database version $oldVersion to $newVersion")
     }
 
-    fun insertAccount(account: Account) {
+    override fun saveAccount(account: Account) {
         val values = ContentValues().apply {
             put("id", account.id)
             put("code", account.code)
@@ -76,6 +76,17 @@ class SqliteLedgerStore(context: Context) : SQLiteOpenHelper(context, DATABASE_N
     override fun findAccount(id: String): Account? =
         readableDatabase.query("accounts", null, "id=?", arrayOf(id), null, null, null)
             .use { if (it.moveToFirst()) it.toAccount() else null }
+
+    override fun findAccountByCode(code: String): Account? =
+        readableDatabase.query("accounts", null, "code=?", arrayOf(code), null, null, null)
+            .use { if (it.moveToFirst()) it.toAccount() else null }
+
+    override fun accounts(): List<Account> {
+        val result = mutableListOf<Account>()
+        readableDatabase.query("accounts", null, null, null, null, null, "code ASC")
+            .use { cursor -> while (cursor.moveToNext()) result += cursor.toAccount() }
+        return result
+    }
 
     override fun findEntry(id: String): JournalEntry? =
         readableDatabase.query("journal_entries", null, "id=?", arrayOf(id), null, null, null)
