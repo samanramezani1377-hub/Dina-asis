@@ -2,6 +2,7 @@ package com.samanramezani.dina.accounting
 
 /** Persistence contract for the configurable chart of accounts. */
 interface AccountCatalogStore {
+    fun findAccount(id: String): Account?
     fun findAccountByCode(code: String): Account?
     fun accounts(): List<Account>
     fun saveAccount(account: Account)
