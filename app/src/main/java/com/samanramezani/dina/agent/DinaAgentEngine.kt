@@ -13,7 +13,11 @@ import java.io.File
 internal fun isExactContinuationPrefix(prefix: String, fullPrompt: String): Boolean =
     prefix.isNotEmpty() && fullPrompt.startsWith(prefix)
 
-class DinaAgentEngine(\n    private val logs: AgentLogStore,\n    private val toolExecutorFactory: (() -> AgentToolExecutor)? = null\n) {\n    private fun newToolExecutor(): AgentToolExecutor = toolExecutorFactory?.invoke() ?: SimulatedAccountingTools()
+class DinaAgentEngine(
+    private val logs: AgentLogStore,
+    private val toolExecutorFactory: (() -> AgentToolExecutor)? = null
+) {
+    private fun newToolExecutor(): AgentToolExecutor = toolExecutorFactory?.invoke() ?: SimulatedAccountingTools()
     @Volatile private var loaded = false
     @Volatile private var loadedPath: String? = null
 
