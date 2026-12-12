@@ -41,12 +41,29 @@ object LedgerReports {
             return LedgerResult.Failure("DUPLICATE_ACCOUNT_ID", "Account IDs must be unique.")
         }
 
+        val postedEntries = entries.filter {
+            it.status == JournalStatus.POSTED || it.status == JournalStatus.REVERSED
+        }
+        val reportCurrencies = postedEntries.flatMap { entry ->
+            entry.lines.map { it.debit.currency to it.debit.unit }
+        }.distinct()
+        if (reportCurrencies.size > 1) {
+            return LedgerResult.Failure(
+                "MULTIPLE_REPORT_CURRENCIES",
+                "A trial balance must be requested separately for each currency and unit."
+            )
+        }
+
         val movements = linkedMapOf<AccountCurrencyKey, Movement>()
         try {
-            entries.asSequence()
-                .filter { it.status == JournalStatus.POSTED || it.status == JournalStatus.REVERSED }
-                .forEach { entry ->
+            postedEntries.forEach { entry ->
                     entry.lines.forEach { line ->
+                        if (line.debit.currency != line.credit.currency || line.debit.unit != line.credit.unit) {
+                            return LedgerResult.Failure(
+                                "INVALID_JOURNAL_CURRENCY",
+                                "Journal ${entry.number} contains a line with mismatched currency or unit."
+                            )
+                        }
                         val account = accountById[line.accountId]
                             ?: return LedgerResult.Failure(
                                 "ACCOUNT_NOT_FOUND",
@@ -72,15 +89,8 @@ object LedgerReports {
                 )
             }.sortedWith(compareBy<TrialBalanceRow> { it.account.code }.thenBy { it.currency }.thenBy { it.unit.name })
 
-            val currencies = rows.map { it.currency to it.unit }.distinct()
-            if (currencies.size > 1) {
-                return LedgerResult.Failure(
-                    "MULTIPLE_REPORT_CURRENCIES",
-                    "A trial balance must be requested separately for each currency and unit."
-                )
-            }
-            val currency = currencies.firstOrNull()?.first ?: "IRR"
-            val unit = currencies.firstOrNull()?.second ?: MoneyUnit.RIAL
+            val currency = reportCurrencies.firstOrNull()?.first ?: "IRR"
+            val unit = reportCurrencies.firstOrNull()?.second ?: MoneyUnit.RIAL
             var totalDebits = 0L
             var totalCredits = 0L
             rows.forEach {
