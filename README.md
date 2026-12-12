@@ -28,6 +28,14 @@ The model weights are not bundled in the APK; import the GGUF from device storag
 
 The agent runs a bounded multi-turn tool-use loop. It executes tool calls locally against synthetic data, returns each result to LFM3, and lets the model choose the next action. The tests verify parser, tool-schema, and safety contracts; only a real device run can establish model accuracy and latency.
 
+## Persian amount extraction — resolved for LFM3
+
+**Status: resolved in the user's LFM3 testing.** The previously observed accounting regression in which the request amount **۶۱ میلیون و ۸۰۰ هزار تومان** was interpreted as **۶۱٬۰۰۰٬۰۰۰ تومان** is no longer occurring with LFM3. The user has confirmed that this issue is fixed in the current LFM3 workflow.
+
+Treat this as a resolved LFM3 regression, not as an outstanding known issue. Keep the amount in the regression test set so future model, prompt, parser, or runtime changes do not reintroduce it. The expected value for that request is exactly **61,800,000 Toman**, not 61,000,000.
+
+This status records the user's observed LFM3 result; it does not claim that every Persian written-number expression or every model/quantization has been exhaustively validated. Continue testing other Persian number forms independently.
+
 ## Install and test
 
 1. Download `LFM3-1.7B-Q4_K_M.gguf` from the official GGUF repository (or choose Q5_K_M for a quality comparison).
