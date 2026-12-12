@@ -21,6 +21,7 @@ class AccountingAgentTools(private val workspace: AccountingWorkspace) : AgentTo
             "set_account_status" -> setAccountStatus(step.arguments)
             "create_account" -> createAccount(step.arguments)
             "create_journal_draft" -> createJournalDraft(step.arguments)
+            "create_multi_line_journal_draft" -> createMultiLineJournalDraft(step.arguments)
             "post_journal" -> {
                 val entryId = step.arguments.optString("entry_id")
                 val entry = workspace.entries().firstOrNull { it.id == entryId }
@@ -128,6 +129,46 @@ class AccountingAgentTools(private val workspace: AccountingWorkspace) : AgentTo
             is LedgerResult.Success -> ToolResult(true, "پیش‌نویس سند واقعی ایجاد شد؛ برای ثبت قطعی به تأیید کاربر نیاز دارد.",
                 JSONObject().put("entry_id", result.value.id).put("number", result.value.number)
                     .put("status", result.value.status.name).put("amount_toman", amount))
+            is LedgerResult.Failure -> ToolResult(false, "${result.code}: ${result.message}")
+        }
+    }
+
+    private fun createMultiLineJournalDraft(args: JSONObject): ToolResult {
+        val rawLines = runCatching { JSONArray(args.optString("lines_json")) }.getOrNull()
+            ?: return ToolResult(false, "lines_json باید یک آرایه JSON معتبر باشد.")
+        if (rawLines.length() < 2) return ToolResult(false, "سند چندردیفه حداقل به دو ردیف نیاز دارد.")
+        val accounts = workspace.accounts().associateBy { it.code }
+        val lines = mutableListOf<JournalLine>()
+        for (index in 0 until rawLines.length()) {
+            val row = rawLines.optJSONObject(index)
+                ?: return ToolResult(false, "ردیف ${index + 1} ساختار معتبری ندارد.")
+            val accountCode = row.optString("account_code")
+            val account = accounts[accountCode]
+                ?: return ToolResult(false, "حساب با کد $accountCode پیدا نشد.")
+            if (!account.isActive) return ToolResult(false, "حساب $accountCode غیرفعال است.")
+            val amount = row.optLong("amount_toman", 0L)
+            if (amount <= 0L) return ToolResult(false, "مبلغ ردیف ${index + 1} باید بیشتر از صفر باشد.")
+            val side = row.optString("side").uppercase()
+            val value = Money(amount, unit = MoneyUnit.TOMAN)
+            val zero = Money(0L, unit = MoneyUnit.TOMAN)
+            when (side) {
+                "DEBIT" -> lines += JournalLine(account.id, value, zero, args.optString("description"))
+                "CREDIT" -> lines += JournalLine(account.id, zero, value, args.optString("description"))
+                else -> return ToolResult(false, "سمت ردیف ${index + 1} باید DEBIT یا CREDIT باشد.")
+            }
+        }
+        return when (val result = workspace.createJournalDraftLines(
+            args.optString("date_iso"), args.optString("description"), lines
+        )) {
+            is LedgerResult.Success -> {
+                val totals = workspace.ledger.totals(lines)
+                val total = (totals as? LedgerResult.Success)?.value
+                ToolResult(true, "پیش‌نویس سند چندردیفه ایجاد شد؛ ثبت قطعی نیازمند تأیید کاربر است.",
+                    JSONObject().put("entry_id", result.value.id).put("number", result.value.number)
+                        .put("status", result.value.status.name).put("line_count", lines.size)
+                        .put("total_debit_toman", total?.debit?.amount ?: 0L)
+                        .put("total_credit_toman", total?.credit?.amount ?: 0L))
+            }
             is LedgerResult.Failure -> ToolResult(false, "${result.code}: ${result.message}")
         }
     }
