@@ -10,6 +10,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.samanramezani.dina.accounting.*
 import com.samanramezani.dina.agent.AccountingAgentTools
+import com.samanramezani.dina.agent.AgentLogStore
+import com.samanramezani.dina.agent.DinaAgentEngine
 import java.time.LocalDate
 
 private enum class AccountingPage(val title: String) {
@@ -20,6 +22,8 @@ private enum class AccountingPage(val title: String) {
 @Composable
 fun AccountingAppScreen(context: Context) {
     val workspace = remember { AccountingWorkspace(context) }
+    val agentLogs = remember { AgentLogStore() }
+    val agentEngine = remember { DinaAgentEngine(agentLogs, { AccountingAgentTools(workspace) }) }
     var page by remember { mutableStateOf(AccountingPage.HOME) }
     var revision by remember { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf("اطلاعات حسابداری روی همین دستگاه ذخیره می‌شود.") }
@@ -32,7 +36,7 @@ fun AccountingAppScreen(context: Context) {
     if (page == AccountingPage.AI) {
         Column(Modifier.fillMaxSize()) {
             TextButton(onClick = { page = AccountingPage.HOME }) { Text("بازگشت به حسابداری") }
-            DinaAgentScreen(context, toolExecutorFactory = { AccountingAgentTools(workspace) })
+            DinaAgentScreen(context, logsOverride = agentLogs, engineOverride = agentEngine)
         }
         return
     }
