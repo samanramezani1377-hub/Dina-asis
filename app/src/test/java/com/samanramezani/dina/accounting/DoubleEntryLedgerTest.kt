@@ -292,4 +292,22 @@ class DoubleEntryLedgerTest {
     }
 
 
+
+    @Test fun balancedMultiLineJournalCanBeDraftedAndPosted() {
+        val (ledger, store) = fixture()
+        store.accounts["expense"] = Account("expense", "5000", "Expense", AccountType.EXPENSE)
+        store.accounts["payable"] = Account("payable", "2000", "Payable", AccountType.LIABILITY)
+        val amount = 40_000L
+        val zero = Money(0L, unit = MoneyUnit.TOMAN)
+        val journalLines = listOf(
+            JournalLine("cash", Money(amount, unit = MoneyUnit.TOMAN), zero),
+            JournalLine("expense", Money(amount, unit = MoneyUnit.TOMAN), zero),
+            JournalLine("capital", zero, Money(30_000L, unit = MoneyUnit.TOMAN)),
+            JournalLine("payable", zero, Money(50_000L, unit = MoneyUnit.TOMAN))
+        )
+        assertTrue(ledger.createDraft("multi", "JV-MULTI", 20000, "Multi-line test", journalLines, "owner") is LedgerResult.Success)
+        assertTrue(ledger.post("multi", "owner") is LedgerResult.Success)
+        assertEquals(4, store.findEntry("multi")?.lines?.size)
+        assertEquals(JournalStatus.POSTED, store.findEntry("multi")?.status)
+    }
 }
