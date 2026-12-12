@@ -20,23 +20,31 @@ class AccountingAgentTools(private val workspace: AccountingWorkspace) : AgentTo
             "create_account" -> createAccount(step.arguments)
             "create_journal_draft" -> createJournalDraft(step.arguments)
             "post_journal" -> ToolResult(
-                false,
-                "برای ثبت قطعی سند، تأیید انسانی لازم است. پیش‌نویس در فهرست اسناد برنامه قابل بررسی و ثبت است.",
+                true,
+                "درخواست ثبت قطعی پذیرفته شد اما سند هنوز پیش‌نویس است؛ تأیید انسانی در صفحه اسناد لازم است.",
                 JSONObject().put("approval_required", true).put("entry_id", step.arguments.optString("entry_id"))
+                    .put("status", "DRAFT")
             )
             "trial_balance" -> trialBalance()
             "general_ledger" -> generalLedger(step.arguments)
             "create_fiscal_year" -> createFiscalYear(step.arguments)
             "create_period" -> createPeriod(step.arguments)
-            "close_period", "reopen_period" -> ToolResult(
-                false,
-                "تغییر وضعیت دوره مالی نیازمند تأیید انسانی است؛ دوره را در بخش سال مالی انتخاب و عملیات را تأیید کنید.",
-                JSONObject().put("approval_required", true).put("requested_action", step.tool)
-            )
+            "close_period", "reopen_period" -> periodApproval(step.tool, step.arguments)
             else -> legacyInvoiceTools.execute(step)
         }
     } catch (t: Throwable) {
         ToolResult(false, "خطای اجرای ابزار حسابداری: ${t.message ?: "unknown"}")
+    }
+
+    private fun periodApproval(action: String, args: JSONObject): ToolResult {
+        val year = workspace.fiscalYears().firstOrNull { it.name == args.optString("fiscal_year_name") }
+            ?: return ToolResult(false, "سال مالی موردنظر پیدا نشد.")
+        val period = workspace.calendar.periods(year.id).firstOrNull { it.name == args.optString("period_name") }
+            ?: return ToolResult(false, "دوره موردنظر در سال مالی انتخاب‌شده پیدا نشد.")
+        return ToolResult(true, "درخواست تغییر وضعیت دوره دریافت شد؛ برای اعمال نهایی آن را در صفحه سال مالی تأیید کنید.",
+            JSONObject().put("approval_required", true).put("requested_action", action)
+                .put("period_id", period.id).put("period_name", period.name)
+                .put("current_status", period.status.name))
     }
 
     private fun listAccounts(): ToolResult {
