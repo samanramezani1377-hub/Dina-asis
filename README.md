@@ -4,28 +4,31 @@ This branch is the product-development line for evolving Dina from an offline LF
 
 **Current state: foundation only. This is not yet a complete accounting application and must not be used for production bookkeeping.** The existing agent screen and synthetic accounting tools have not yet been replaced or connected to the ledger.
 
-## Accounting foundation added in this branch
+## Implemented accounting workspace (in progress)
 
-- Typed account, money, journal line and journal entry models.
-- Integer-only monetary amounts; no floating-point arithmetic.
-- Explicit currency and Rial/Toman unit metadata.
-- Validation that journal entries contain at least two lines, each line has exactly one positive debit or credit, and total debits equal total credits.
-- Draft → post workflow with open-period policy checks.
-- Posted-entry correction through a linked reversal entry; original entries are marked reversed rather than silently edited.
-- SQLite ledger schema with foreign keys, unique journal numbers, line constraints, and transactional posting/reversal storage.
-- Unit tests for balanced/unbalanced entries, invalid lines, closed periods, reversal, mixed currency and arithmetic overflow.
+- Double-entry domain core with integer-only amounts and explicit Rial/Toman units.
+- SQLite ledger, chart of accounts, fiscal years and accounting periods.
+- Account management UI with create and activate/deactivate operations.
+- Manual journal workflow: create a balanced two-line draft, post it after human confirmation, and reverse a posted journal.
+- Trial balance and general ledger reports backed by the same SQLite ledger.
+- Fiscal-year and accounting-period creation, close and reopen controls.
+- A shared `AccountingWorkspace` application facade is used by both the human UI and AI tools.
+- Dina AI can read accounts and journals, create accounts, change account status, create journal drafts, create fiscal years/periods, and retrieve ledger reports using real local data.
+- AI posting and period/year close/reopen requests are approval-gated; the UI exposes the human confirmation action.
+- SQLite schema version 2 includes an additive migration from version 1 for fiscal years and periods.
 
-## Current limitations
+## Current limitations — not production-ready
 
-- The accounting core is not yet wired into the main Compose UI.
-- Company setup, fiscal-year management, a full chart of accounts, journal editor, ledger views, trial balance and financial statements are still roadmap work.
-- SQLite schema is at version 1; migrations, backup/restore and database-level integrity verification remain to be implemented.
-- User identity, roles, permissions and approval workflow are not yet implemented. The current approver string is not an authentication mechanism.
-- Existing invoice tools are still synthetic and are not yet posting real journal entries.
-- AI is not yet connected to the new ledger; future AI operations must create drafts only and require human approval before posting.
+- This is an initial vertical slice, not yet a complete professional accounting package.
+- Manual journal entry currently supports a simple two-account transaction; multi-line journal editing and live debit/credit totals remain to be built.
+- The current UI date fields accept ISO Gregorian dates (YYYY-MM-DD); Persian calendar input/rendering is not implemented yet.
+- Sales/purchase invoices, customer/supplier records, receipts/payments, bank reconciliation, inventory/COGS, taxes, and financial statements are not yet connected to the real ledger.
+- The legacy invoice AI tools still operate on synthetic data and must be treated as test-only; they do not create real receivables or revenue postings.
+- Authentication, user/role permissions, durable audit events, backup/restore and database migration integration tests remain outstanding.
+- The app currently uses a local placeholder actor identity; this is not secure multi-user authorization.
+- Do not use this prototype for production bookkeeping or autonomous financial actions.
 
 See [product scope](docs/accounting/PRODUCT_SCOPE.md) and [implementation roadmap](docs/accounting/IMPLEMENTATION_ROADMAP.md).
-
 ---
 
 # Dina Asis — LFM3 Local Accounting Agent Test
