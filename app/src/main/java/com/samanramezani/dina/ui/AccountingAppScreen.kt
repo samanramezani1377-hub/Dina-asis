@@ -160,8 +160,9 @@ private fun AccountsPage(
         LazyColumn(Modifier.weight(1f)) {
             items(accounts, key = { it.id }) { a ->
                 Column(Modifier.fillMaxWidth()) {
-                    ListItem(text = { Text("${a.code} — ${a.name}") },
-                        secondaryText = { Text("${a.type} | ${if (a.isActive) "فعال" else "غیرفعال"}") })
+                    Text("${a.code} — ${a.name}", style = MaterialTheme.typography.subtitle1)
+                    Text("${a.type} | ${if (a.isActive) "فعال" else "غیرفعال"}",
+                        style = MaterialTheme.typography.caption)
                     TextButton(onClick = { onActive(a.id, !a.isActive) }) {
                         Text(if (a.isActive) "غیرفعال‌سازی حساب" else "فعال‌سازی حساب")
                     }
