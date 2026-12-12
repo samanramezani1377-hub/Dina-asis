@@ -38,7 +38,49 @@ object AgentToolRegistry {
         Spec("confirm_invoice", "Confirm the current simulated draft invoice when the agent determines from the original user request that confirmation is requested. Requires create_invoice to have succeeded.", linkedMapOf()),
         Spec("send_invoice", "Simulate sending an already confirmed invoice. The agent must determine from the original request whether sending is authorized. It never sends a real message.", linkedMapOf(
             "channel" to stringField("Optional simulated delivery channel.")
-        ))
+        )),
+        Spec("list_accounts", "Read the actual chart of accounts from the accounting database.", linkedMapOf()),
+        Spec("create_account", "Create a real chart-of-accounts entry. Use one of ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE. parent_code is optional.", linkedMapOf(
+            "code" to stringField("Unique account code."),
+            "name" to stringField("Account name."),
+            "type" to stringField("Account type: ASSET, LIABILITY, EQUITY, REVENUE or EXPENSE."),
+            "parent_code" to stringField("Optional existing parent account code.")
+        ), listOf("code", "name", "type")),
+        Spec("create_journal_draft", "Create a real balanced two-line journal draft. Amount is in Toman. Dates must be ISO YYYY-MM-DD. This creates a draft only; it does not post it.", linkedMapOf(
+            "date_iso" to stringField("Effective date YYYY-MM-DD."),
+            "description" to stringField("Journal description."),
+            "debit_account_code" to stringField("Existing debit account code."),
+            "credit_account_code" to stringField("Existing credit account code."),
+            "amount_toman" to integerField("Positive amount in Toman.")
+        ), listOf("date_iso", "description", "debit_account_code", "credit_account_code", "amount_toman")),
+        Spec("post_journal", "Post an existing journal draft to the actual ledger. Posting is final and requires an explicit user request.", linkedMapOf(
+            "entry_id" to stringField("Exact journal entry ID.")
+        ), listOf("entry_id")),
+        Spec("trial_balance", "Read the current actual trial balance from posted accounting entries.", linkedMapOf()),
+        Spec("general_ledger", "Read the actual general ledger for an account. Use account_code and optional ISO date filters.", linkedMapOf(
+            "account_code" to stringField("Account code."),
+            "from_date_iso" to stringField("Optional start date YYYY-MM-DD."),
+            "through_date_iso" to stringField("Optional end date YYYY-MM-DD.")
+        ), listOf("account_code")),
+        Spec("create_fiscal_year", "Create a real fiscal year. Date system is neutral; provide ISO dates YYYY-MM-DD.", linkedMapOf(
+            "name" to stringField("Fiscal year label."),
+            "start_date_iso" to stringField("Start date YYYY-MM-DD."),
+            "end_date_iso" to stringField("End date YYYY-MM-DD.")
+        ), listOf("name", "start_date_iso", "end_date_iso")),
+        Spec("create_period", "Create a real accounting period inside an existing fiscal year.", linkedMapOf(
+            "fiscal_year_name" to stringField("Existing fiscal year name."),
+            "name" to stringField("Period name."),
+            "start_date_iso" to stringField("Start date YYYY-MM-DD."),
+            "end_date_iso" to stringField("End date YYYY-MM-DD.")
+        ), listOf("fiscal_year_name", "name", "start_date_iso", "end_date_iso")),
+        Spec("close_period", "Close an actual accounting period after verifying no draft entries remain in its date range.", linkedMapOf(
+            "period_name" to stringField("Period name."),
+            "fiscal_year_name" to stringField("Fiscal year name.")
+        ), listOf("period_name", "fiscal_year_name")),
+        Spec("reopen_period", "Reopen a closed accounting period in an open fiscal year.", linkedMapOf(
+            "period_name" to stringField("Period name."),
+            "fiscal_year_name" to stringField("Fiscal year name.")
+        ), listOf("period_name", "fiscal_year_name"))
     )
 
     fun names(): Set<String> = specs.map { it.name }.toSet()
