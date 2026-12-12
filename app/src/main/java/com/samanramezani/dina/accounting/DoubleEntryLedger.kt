@@ -65,8 +65,16 @@ class DoubleEntryLedger(
         if (store.findEntry(id) != null || store.findEntryByNumber(number) != null) {
             return failure("DUPLICATE_ENTRY", "Journal entry ID or number already exists.")
         }
-        val entry = JournalEntry(id, number, effectiveDateEpochDay, description.trim(),
-            JournalStatus.DRAFT, lines.toList(), clock(), createdBy)
+        val entry = JournalEntry(
+            id = id,
+            number = number,
+            effectiveDateEpochDay = effectiveDateEpochDay,
+            description = description.trim(),
+            status = JournalStatus.DRAFT,
+            lines = lines.toList(),
+            createdAtEpochMillis = clock(),
+            createdBy = createdBy
+        )
         validateEntry(entry)?.let { return LedgerResult.Failure(it.first, it.second) }
         return try {
             store.saveDraft(entry)
@@ -131,8 +139,9 @@ class DoubleEntryLedger(
         if (entry.description.isBlank()) return "DESCRIPTION_REQUIRED" to "Journal description is required."
         val totals = totals(entry.lines)
         if (totals is LedgerResult.Failure) return totals.code to totals.message
-        totals as LedgerResult.Success
-        if (!totals.value.isBalanced) return "UNBALANCED_ENTRY" to "Total debits must equal total credits."
+        if (totals !is LedgerResult.Success || !totals.value.isBalanced) {
+            return "UNBALANCED_ENTRY" to "Total debits must equal total credits."
+        }
         for (line in entry.lines) {
             val account = store.findAccount(line.accountId)
                 ?: return "ACCOUNT_NOT_FOUND" to "Account ${line.accountId} does not exist."
@@ -142,7 +151,6 @@ class DoubleEntryLedger(
     }
 
     private fun validateLine(line: JournalLine): Pair<String, String>? {
-        if (line.debit.amount < 0L || line.credit.amount < 0L) return "NEGATIVE_AMOUNT" to "Debit and credit amounts cannot be negative."
         val hasDebit = line.debit.amount > 0L
         val hasCredit = line.credit.amount > 0L
         if (hasDebit == hasCredit) return "INVALID_JOURNAL_LINE" to "Each journal line must have exactly one positive side."
