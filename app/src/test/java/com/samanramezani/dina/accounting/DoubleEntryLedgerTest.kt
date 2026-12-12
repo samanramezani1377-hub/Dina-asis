@@ -4,9 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DoubleEntryLedgerTest {
-    private class TestStore : LedgerStore, AccountCatalogStore {
+    private class TestStore : LedgerStore, AccountCatalogStore, FiscalCalendarStore {
         val accounts = mutableMapOf<String, Account>()
         val journal = linkedMapOf<String, JournalEntry>()
+        val years = linkedMapOf<String, FiscalYear>()
+        val accountingPeriods = linkedMapOf<String, AccountingPeriod>()
+        override fun fiscalYears() = years.values.toList()
+        override fun findFiscalYear(id: String) = years[id]
+        override fun saveFiscalYear(year: FiscalYear) { years[year.id] = year }
+        override fun periods(fiscalYearId: String) = accountingPeriods.values.filter { it.fiscalYearId == fiscalYearId }
+        override fun findPeriod(id: String) = accountingPeriods[id]
+        override fun savePeriod(period: AccountingPeriod) { accountingPeriods[period.id] = period }
         override fun findAccount(id: String) = accounts[id]
         override fun findAccountByCode(code: String) = accounts.values.firstOrNull { it.code == code }
         override fun accounts() = accounts.values.toList()
@@ -150,6 +158,56 @@ class DoubleEntryLedgerTest {
         val after = LedgerReports.generalLedger("cash", store.accounts.values.toList(), store.entries())
         assertTrue(after is LedgerResult.Success)
         assertEquals(0L, (after as LedgerResult.Success).value.closingBalance.amount.amount)
+    }
+
+    @Test fun fiscalCalendarRejectsOverlappingYearsAndPeriodsOutsideYear() {
+        val (ledger, store) = fixture()
+        val calendar = FiscalCalendar(store, store)
+        assertTrue(calendar.createFiscalYear(FiscalYear("fy", "FY 2026", 100, 199)) is LedgerResult.Success)
+        assertEquals("OVERLAPPING_FISCAL_YEAR",
+            (calendar.createFiscalYear(FiscalYear("fy2", "FY 2027", 199, 300)) as LedgerResult.Failure).code)
+        assertEquals("PERIOD_OUTSIDE_FISCAL_YEAR",
+            (calendar.createPeriod(AccountingPeriod("p0", "fy", "Outside", 99, 120)) as LedgerResult.Failure).code)
+        assertTrue(calendar.createPeriod(AccountingPeriod("p1", "fy", "P1", 100, 149)) is LedgerResult.Success)
+        assertEquals("OVERLAPPING_PERIOD",
+            (calendar.createPeriod(AccountingPeriod("p2", "fy", "P2", 149, 180)) as LedgerResult.Failure).code)
+    }
+
+    @Test fun fiscalCalendarControlsPostingBoundariesAndClosedPeriods() {
+        val (_, store) = fixture()
+        val calendar = FiscalCalendar(store, store)
+        assertTrue(calendar.createFiscalYear(FiscalYear("fy", "FY", 100, 199)) is LedgerResult.Success)
+        assertTrue(calendar.createPeriod(AccountingPeriod("p1", "fy", "First", 100, 149)) is LedgerResult.Success)
+        assertTrue(calendar.createPeriod(AccountingPeriod("p2", "fy", "Second", 150, 199)) is LedgerResult.Success)
+        assertTrue(calendar.isOpen(100))
+        assertTrue(calendar.isOpen(149))
+        assertFalse(calendar.isOpen(99))
+        assertFalse(calendar.isOpen(150 + 50))
+        assertTrue(calendar.closePeriod("p1", "owner") is LedgerResult.Success)
+        assertFalse(calendar.isOpen(100))
+        assertTrue(calendar.isOpen(150))
+        assertEquals("PERIOD_ALREADY_CLOSED", (calendar.closePeriod("p1", "owner") as LedgerResult.Failure).code)
+        assertTrue(calendar.reopenPeriod("p1", "owner") is LedgerResult.Success)
+        assertTrue(calendar.isOpen(100))
+    }
+
+    @Test fun periodCannotCloseWhileDraftEntriesRemainAndYearRequiresClosedPeriods() {
+        val (ledger, store) = fixture()
+        val calendar = FiscalCalendar(store, store)
+        assertTrue(calendar.createFiscalYear(FiscalYear("fy", "FY", 20000, 20099)) is LedgerResult.Success)
+        assertTrue(calendar.createPeriod(AccountingPeriod("p1", "fy", "P1", 20000, 20049)) is LedgerResult.Success)
+        assertTrue(calendar.createPeriod(AccountingPeriod("p2", "fy", "P2", 20050, 20099)) is LedgerResult.Success)
+        assertTrue(ledger.createDraft("draft", "D-1", 20010, "Unposted", lines(), "owner") is LedgerResult.Success)
+        assertEquals("DRAFT_ENTRIES_EXIST", (calendar.closePeriod("p1", "owner") as LedgerResult.Failure).code)
+        assertEquals("OPEN_PERIODS_EXIST", (calendar.closeFiscalYear("fy", "owner") as LedgerResult.Failure).code)
+        assertTrue(ledger.post("draft", "owner") is LedgerResult.Success)
+        assertTrue(calendar.closePeriod("p1", "owner") is LedgerResult.Success)
+        assertTrue(calendar.closePeriod("p2", "owner") is LedgerResult.Success)
+        assertTrue(calendar.closeFiscalYear("fy", "owner") is LedgerResult.Success)
+        assertFalse(calendar.isOpen(20010))
+        assertEquals("FISCAL_YEAR_CLOSED", (calendar.reopenPeriod("p1", "owner") as LedgerResult.Failure).code)
+        assertTrue(calendar.reopenFiscalYear("fy", "owner") is LedgerResult.Success)
+        assertTrue(calendar.reopenPeriod("p1", "owner") is LedgerResult.Success)
     }
 
     @Test fun trialBalanceExcludesDraftEntries() {
