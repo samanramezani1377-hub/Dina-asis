@@ -73,6 +73,9 @@ fun AccountingAppScreen(context: Context) {
                     .getOrElse { LedgerResult.Failure("INVALID_ACCOUNT_TYPE", "نوع حساب نامعتبر است.") }
                 notice = result.message()
                 if (result is LedgerResult.Success) revision++
+            }, onActive = { id, active ->
+                notice = workspace.setAccountActive(id, active).message()
+                revision++
             })
             AccountingPage.JOURNALS -> JournalsPage(accounts, entries,
                 onCreate = { date, description, debit, credit, amount ->
@@ -119,7 +122,10 @@ private fun HomePage(
 }
 
 @Composable
-private fun AccountsPage(accounts: List<Account>, onCreate: (String, String, String) -> Unit) {
+private fun AccountsPage(
+    accounts: List<Account>, onCreate: (String, String, String) -> Unit,
+    onActive: (String, Boolean) -> Unit
+) {
     var code by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var type by remember { mutableStateOf("ASSET") }
@@ -256,6 +262,15 @@ private fun PeriodsPage(
                 OutlinedButton(onClick = { expanded = true }) { Text(selectedYearName.ifBlank { "انتخاب سال مالی" }) }
                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                     years.forEach { year -> DropdownMenuItem(onClick = { selectedYearName = year.name; expanded = false }) { Text(year.name) } }
+                }
+            }
+        }
+        selectedYear?.let { year ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (year.status == FiscalStatus.OPEN) {
+                    OutlinedButton(onClick = { onResult(workspace.closeFiscalYear(year.id).message()) }) { Text("بستن سال مالی") }
+                } else {
+                    OutlinedButton(onClick = { onResult(workspace.reopenFiscalYear(year.id).message()) }) { Text("بازگشایی سال مالی") }
                 }
             }
         }
