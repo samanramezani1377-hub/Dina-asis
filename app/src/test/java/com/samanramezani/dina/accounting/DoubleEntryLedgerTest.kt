@@ -63,7 +63,7 @@ class DoubleEntryLedgerTest {
 
     @Test fun singleSidedLineIsRejected() {
         val (ledger, _) = fixture()
-        val invalid = lines().map { if (it.accountId == "cash") it.copy(debit = Money(10), credit = Money(10)) else it }
+        val invalid = lines().map { if (it.accountId == "cash") it.copy(debit = Money(10, unit = MoneyUnit.TOMAN), credit = Money(10, unit = MoneyUnit.TOMAN)) else it }
         assertEquals("INVALID_JOURNAL_LINE", (ledger.createDraft("j1", "JV-1", 20000, "Bad line", invalid, "owner") as LedgerResult.Failure).code)
     }
 
@@ -104,6 +104,52 @@ class DoubleEntryLedgerTest {
             JournalLine("capital", Money(0), Money(Long.MAX_VALUE))
         )
         assertEquals("AMOUNT_OVERFLOW", (ledger.totals(overflow) as LedgerResult.Failure).code)
+    }
+
+    @Test fun generalLedgerCalculatesOpeningAndRunningBalancesWithinDateRange() {
+        val (ledger, store) = fixture()
+        ledger.createDraft("j1", "JV-1", 20000, "Opening capital", lines(100_000), "owner")
+        ledger.post("j1", "owner")
+        ledger.createDraft("j2", "JV-2", 20001, "Additional capital", lines(50_000), "owner")
+        ledger.post("j2", "owner")
+        val reportResult = LedgerReports.generalLedger(
+            "cash", store.accounts.values.toList(), store.entries(), 20001, 20001
+        )
+        assertTrue(reportResult is LedgerResult.Success)
+        val report = (reportResult as LedgerResult.Success).value
+        assertEquals(100_000L, report.openingBalance.amount.amount)
+        assertEquals(AccountSide.DEBIT, report.openingBalance.side)
+        assertEquals(1, report.rows.size)
+        assertEquals(150_000L, report.rows.single().runningBalance.amount.amount)
+        assertEquals(150_000L, report.closingBalance.amount.amount)
+    }
+
+    @Test fun generalLedgerUsesCreditNormalSideForLiabilityAccounts() {
+        val (ledger, store) = fixture()
+        store.saveAccount(Account("loan", "2000", "Loan", AccountType.LIABILITY))
+        val liabilityLines = listOf(
+            JournalLine("cash", Money(75, unit = MoneyUnit.TOMAN), Money(0, unit = MoneyUnit.TOMAN)),
+            JournalLine("loan", Money(0, unit = MoneyUnit.TOMAN), Money(75, unit = MoneyUnit.TOMAN))
+        )
+        ledger.createDraft("loan-journal", "JV-L", 20000, "Loan received", liabilityLines, "owner")
+        ledger.post("loan-journal", "owner")
+        val result = LedgerReports.generalLedger("loan", store.accounts.values.toList(), store.entries())
+        assertTrue(result is LedgerResult.Success)
+        val report = (result as LedgerResult.Success).value
+        assertEquals(AccountSide.CREDIT, report.closingBalance.side)
+        assertEquals(75L, report.closingBalance.amount.amount)
+    }
+
+    @Test fun generalLedgerExcludesDraftAndIncludesReversalMovement() {
+        val (ledger, store) = postedLedger()
+        ledger.createDraft("draft", "JV-D", 20002, "Draft only", lines(20_000), "owner")
+        val report = LedgerReports.generalLedger("cash", store.accounts.values.toList(), store.entries())
+        assertTrue(report is LedgerResult.Success)
+        assertEquals(100_000L, (report as LedgerResult.Success).value.closingBalance.amount.amount)
+        assertTrue(ledger.reverse("j1", "j2", "JV-2", 20001, "owner") is LedgerResult.Success)
+        val after = LedgerReports.generalLedger("cash", store.accounts.values.toList(), store.entries())
+        assertTrue(after is LedgerResult.Success)
+        assertEquals(0L, (after as LedgerResult.Success).value.closingBalance.amount.amount)
     }
 
     @Test fun trialBalanceExcludesDraftEntries() {
