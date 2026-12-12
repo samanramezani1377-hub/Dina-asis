@@ -13,7 +13,7 @@ import java.io.File
 internal fun isExactContinuationPrefix(prefix: String, fullPrompt: String): Boolean =
     prefix.isNotEmpty() && fullPrompt.startsWith(prefix)
 
-class DinaAgentEngine(private val logs: AgentLogStore) {
+class DinaAgentEngine(\n    private val logs: AgentLogStore,\n    private val toolExecutorFactory: (() -> AgentToolExecutor)? = null\n) {\n    private fun newToolExecutor(): AgentToolExecutor = toolExecutorFactory?.invoke() ?: SimulatedAccountingTools()
     @Volatile private var loaded = false
     @Volatile private var loadedPath: String? = null
 
@@ -139,7 +139,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
             return report(request, raw, plan, emptyList(), "NEEDS_INPUT", performance)
         }
 
-        val tools = SimulatedAccountingTools()
+        val tools = newToolExecutor()
         val results = mutableListOf<JSONObject>()
         var failed = false
         for ((index, step) in plan.steps.withIndex()) {
@@ -507,7 +507,7 @@ class DinaAgentEngine(private val logs: AgentLogStore) {
      */
     private suspend fun reviewFinalResult(
         request: String, candidateAnswer: String, executionStatus: String,
-        planned: List<PlannedStep>, executed: List<JSONObject>, tools: SimulatedAccountingTools,
+        planned: List<PlannedStep>, executed: List<JSONObject>, tools: AgentToolExecutor,
         reviewerHistory: MutableList<NativeChatMessage>,
         reviewStage: String = "FINAL_RESULT"
     ): JSONObject {
