@@ -109,3 +109,136 @@ object LedgerReports {
         }
     }
 }
+
+
+/** A signed balance represented without negative Money values. */
+data class LedgerBalance(
+    val amount: Money,
+    val side: AccountSide
+)
+
+data class GeneralLedgerRow(
+    val journalNumber: String,
+    val dateEpochDay: Long,
+    val description: String,
+    val debit: Money,
+    val credit: Money,
+    val runningBalance: LedgerBalance
+)
+
+data class GeneralLedgerReport(
+    val account: Account,
+    val currency: String,
+    val unit: MoneyUnit,
+    val openingBalance: LedgerBalance,
+    val rows: List<GeneralLedgerRow>,
+    val closingBalance: LedgerBalance
+)
+
+
+/**
+ * Account ledger. Opening balance includes posted activity strictly before fromDate;
+ * rows include fromDate and throughDate. Draft entries never affect the report.
+ */
+fun LedgerReports.generalLedger(
+    accountId: String,
+    accounts: List<Account>,
+    entries: List<JournalEntry>,
+    fromDateEpochDay: Long? = null,
+    throughDateEpochDay: Long? = null
+): LedgerResult<GeneralLedgerReport> {
+    if (fromDateEpochDay != null && throughDateEpochDay != null &&
+        fromDateEpochDay > throughDateEpochDay) {
+        return LedgerResult.Failure("INVALID_DATE_RANGE", "The start date must not be after the end date.")
+    }
+    val accountMap = accounts.associateBy { it.id }
+    if (accountMap.size != accounts.size) {
+        return LedgerResult.Failure("DUPLICATE_ACCOUNT_ID", "Account IDs must be unique.")
+    }
+    val account = accountMap[accountId]
+        ?: return LedgerResult.Failure("ACCOUNT_NOT_FOUND", "Account $accountId does not exist.")
+
+    val eligible = entries.filter {
+        (it.status == JournalStatus.POSTED || it.status == JournalStatus.REVERSED) &&
+            (throughDateEpochDay == null || it.effectiveDateEpochDay <= throughDateEpochDay)
+    }.sortedWith(compareBy<JournalEntry> { it.effectiveDateEpochDay }.thenBy { it.number }.thenBy { it.id })
+
+    val accountLines = eligible.mapNotNull { entry ->
+        val lines = entry.lines.filter { it.accountId == accountId }
+        if (lines.isEmpty()) null else entry to lines
+    }
+    val currencies = accountLines.flatMap { (_, lines) ->
+        lines.flatMap { listOf(it.debit.currency to it.debit.unit, it.credit.currency to it.credit.unit) }
+    }.distinct()
+    if (currencies.size > 1) {
+        return LedgerResult.Failure("MULTIPLE_REPORT_CURRENCIES", "A general ledger must use one currency and unit.")
+    }
+    val currency = currencies.firstOrNull()?.first ?: "IRR"
+    val unit = currencies.firstOrNull()?.second ?: MoneyUnit.RIAL
+
+    fun balance(amount: Long): LedgerBalance = LedgerBalance(
+        amount = Money(if (amount >= 0L) amount else Math.negateExact(amount), currency, unit),
+        side = if (amount >= 0L) account.normalSide else
+            if (account.normalSide == AccountSide.DEBIT) AccountSide.CREDIT else AccountSide.DEBIT
+    )
+
+    return try {
+        var running = 0L
+        val rows = mutableListOf<GeneralLedgerRow>()
+        accountLines.forEach { (entry, lines) ->
+            var debit = 0L
+            var credit = 0L
+            lines.forEach { line ->
+                if (line.debit.currency != line.credit.currency || line.debit.unit != line.credit.unit ||
+                    line.debit.currency != currency || line.debit.unit != unit) {
+                    return LedgerResult.Failure("INVALID_JOURNAL_CURRENCY", "Journal ${entry.number} has inconsistent currency or unit.")
+                }
+                debit = Math.addExact(debit, line.debit.amount)
+                credit = Math.addExact(credit, line.credit.amount)
+            }
+            val movement = if (account.normalSide == AccountSide.DEBIT) {
+                Math.subtractExact(debit, credit)
+            } else {
+                Math.subtractExact(credit, debit)
+            }
+            if (fromDateEpochDay == null || entry.effectiveDateEpochDay < fromDateEpochDay) {
+                running = Math.addExact(running, movement)
+            } else {
+                running = Math.addExact(running, movement)
+                rows += GeneralLedgerRow(
+                    journalNumber = entry.number,
+                    dateEpochDay = entry.effectiveDateEpochDay,
+                    description = entry.description,
+                    debit = Money(debit, currency, unit),
+                    credit = Money(credit, currency, unit),
+                    runningBalance = balance(running)
+                )
+            }
+        }
+        // If a start date is supplied, reconstruct opening balance from all prior activity.
+        val opening = if (fromDateEpochDay == null) balance(0L) else {
+            var openingSigned = 0L
+            accountLines.filter { it.first.effectiveDateEpochDay < fromDateEpochDay }.forEach { (_, lines) ->
+                lines.forEach { line ->
+                    val movement = if (account.normalSide == AccountSide.DEBIT) {
+                        Math.subtractExact(line.debit.amount, line.credit.amount)
+                    } else Math.subtractExact(line.credit.amount, line.debit.amount)
+                    openingSigned = Math.addExact(openingSigned, movement)
+                }
+            }
+            balance(openingSigned)
+        }
+        LedgerResult.Success(
+            GeneralLedgerReport(
+                account = account,
+                currency = currency,
+                unit = unit,
+                openingBalance = opening,
+                rows = rows,
+                closingBalance = balance(running)
+            )
+        )
+    } catch (_: ArithmeticException) {
+        LedgerResult.Failure("REPORT_AMOUNT_OVERFLOW", "General ledger balance exceeds the supported amount range.")
+    }
+}
