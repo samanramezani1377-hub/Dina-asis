@@ -1,3 +1,33 @@
+# Dina — Professional Double-Entry Accounting (Work in Progress)
+
+This branch is the product-development line for evolving Dina from an offline LFM3 accounting-agent test harness into a Persian-first double-entry accounting application.
+
+**Current state: foundation only. This is not yet a complete accounting application and must not be used for production bookkeeping.** The existing agent screen and synthetic accounting tools have not yet been replaced or connected to the ledger.
+
+## Accounting foundation added in this branch
+
+- Typed account, money, journal line and journal entry models.
+- Integer-only monetary amounts; no floating-point arithmetic.
+- Explicit currency and Rial/Toman unit metadata.
+- Validation that journal entries contain at least two lines, each line has exactly one positive debit or credit, and total debits equal total credits.
+- Draft → post workflow with open-period policy checks.
+- Posted-entry correction through a linked reversal entry; original entries are marked reversed rather than silently edited.
+- SQLite ledger schema with foreign keys, unique journal numbers, line constraints, and transactional posting/reversal storage.
+- Unit tests for balanced/unbalanced entries, invalid lines, closed periods, reversal, mixed currency and arithmetic overflow.
+
+## Current limitations
+
+- The accounting core is not yet wired into the main Compose UI.
+- Company setup, fiscal-year management, a full chart of accounts, journal editor, ledger views, trial balance and financial statements are still roadmap work.
+- SQLite schema is at version 1; migrations, backup/restore and database-level integrity verification remain to be implemented.
+- User identity, roles, permissions and approval workflow are not yet implemented. The current approver string is not an authentication mechanism.
+- Existing invoice tools are still synthetic and are not yet posting real journal entries.
+- AI is not yet connected to the new ledger; future AI operations must create drafts only and require human approval before posting.
+
+See [product scope](docs/accounting/PRODUCT_SCOPE.md) and [implementation roadmap](docs/accounting/IMPLEMENTATION_ROADMAP.md).
+
+---
+
 # Dina Asis — LFM3 Local Accounting Agent Test
 
 Android test harness for a local, offline accounting task agent. All accounting tools are mocked; no production accounting system, messaging service, payment gateway, or network API is called.
