@@ -1,8 +1,8 @@
 package com.samanramezani.dina.accounting
 
 /**
- * Persistence contract. Implementations must make post() atomic and must reject
- * updates/deletes of posted entries at the storage boundary as well as here.
+ * Persistence contract. Implementations must make post() and saveReversal() atomic.
+ * Posted entries are immutable; correction is represented by a linked reversal.
  */
 interface LedgerStore {
     fun findAccount(id: String): Account?
@@ -10,7 +10,7 @@ interface LedgerStore {
     fun findEntryByNumber(number: String): JournalEntry?
     fun saveDraft(entry: JournalEntry)
     fun post(entry: JournalEntry)
-    fun saveReversal(reversal: JournalEntry)
+    fun saveReversal(reversal: JournalEntry, originalReversed: JournalEntry)
     fun entries(): List<JournalEntry>
 }
 
@@ -27,9 +27,9 @@ class DoubleEntryLedger(
         if (lines.size < 2) return failure("ENTRY_REQUIRES_TWO_LINES", "A journal entry must contain at least two lines.")
         val first = lines.first()
         if (lines.any { it.debit.currency != first.debit.currency ||
-                    it.credit.currency != first.credit.currency ||
+                    it.credit.currency != first.debit.currency ||
                     it.debit.unit != first.debit.unit ||
-                    it.credit.unit != first.credit.unit }) {
+                    it.credit.unit != first.debit.unit }) {
             return failure("MIXED_CURRENCY", "All journal lines must use the same currency and unit.")
         }
         var debit = 0L
@@ -46,7 +46,7 @@ class DoubleEntryLedger(
         return LedgerResult.Success(
             LedgerTotals(
                 Money(debit, first.debit.currency, first.debit.unit),
-                Money(credit, first.credit.currency, first.credit.unit)
+                Money(credit, first.debit.currency, first.debit.unit)
             )
         )
     }
@@ -65,16 +65,8 @@ class DoubleEntryLedger(
         if (store.findEntry(id) != null || store.findEntryByNumber(number) != null) {
             return failure("DUPLICATE_ENTRY", "Journal entry ID or number already exists.")
         }
-        val entry = JournalEntry(
-            id = id,
-            number = number,
-            effectiveDateEpochDay = effectiveDateEpochDay,
-            description = description.trim(),
-            status = JournalStatus.DRAFT,
-            lines = lines.toList(),
-            createdAtEpochMillis = clock(),
-            createdBy = createdBy
-        )
+        val entry = JournalEntry(id, number, effectiveDateEpochDay, description.trim(),
+            JournalStatus.DRAFT, lines.toList(), clock(), createdBy)
         validateEntry(entry)?.let { return LedgerResult.Failure(it.first, it.second) }
         return try {
             store.saveDraft(entry)
@@ -88,18 +80,10 @@ class DoubleEntryLedger(
         if (approvedBy.isBlank()) return failure("APPROVER_REQUIRED", "An authorized approver is required.")
         val draft = store.findEntry(entryId)
             ?: return failure("ENTRY_NOT_FOUND", "Journal entry was not found.")
-        if (draft.status != JournalStatus.DRAFT) {
-            return failure("ENTRY_NOT_DRAFT", "Only draft journal entries can be posted.")
-        }
+        if (draft.status != JournalStatus.DRAFT) return failure("ENTRY_NOT_DRAFT", "Only draft journal entries can be posted.")
         validateEntry(draft)?.let { return LedgerResult.Failure(it.first, it.second) }
-        if (!periodPolicy.isOpen(draft.effectiveDateEpochDay)) {
-            return failure("PERIOD_CLOSED", "The fiscal period for this date is closed.")
-        }
-        val posted = draft.copy(
-            status = JournalStatus.POSTED,
-            postedAtEpochMillis = clock(),
-            postedBy = approvedBy
-        )
+        if (!periodPolicy.isOpen(draft.effectiveDateEpochDay)) return failure("PERIOD_CLOSED", "The fiscal period for this date is closed.")
+        val posted = draft.copy(status = JournalStatus.POSTED, postedAtEpochMillis = clock(), postedBy = approvedBy)
         return try {
             store.post(posted)
             LedgerResult.Success(posted)
@@ -108,41 +92,35 @@ class DoubleEntryLedger(
         }
     }
 
-    fun reverse(entryId: String, reversalId: String, reversalNumber: String, approvedBy: String): LedgerResult<JournalEntry> {
+    fun reverse(
+        entryId: String,
+        reversalId: String,
+        reversalNumber: String,
+        reversalDateEpochDay: Long,
+        approvedBy: String
+    ): LedgerResult<JournalEntry> {
         if (approvedBy.isBlank()) return failure("APPROVER_REQUIRED", "An authorized approver is required.")
         val original = store.findEntry(entryId)
             ?: return failure("ENTRY_NOT_FOUND", "Journal entry was not found.")
-        if (original.status != JournalStatus.POSTED) {
-            return failure("ENTRY_NOT_POSTED", "Only a posted entry can be reversed.")
-        }
-        if (store.entries().any { it.reversesEntryId == entryId }) {
-            return failure("ALREADY_REVERSED", "This journal entry has already been reversed.")
-        }
+        if (original.status != JournalStatus.POSTED) return failure("ENTRY_NOT_POSTED", "Only a posted entry can be reversed.")
+        if (store.entries().any { it.reversesEntryId == entryId }) return failure("ALREADY_REVERSED", "This journal entry has already been reversed.")
+        if (reversalId.isBlank() || reversalNumber.isBlank()) return failure("MISSING_REQUIRED_FIELD", "Reversal ID and number are required.")
         if (store.findEntry(reversalId) != null || store.findEntryByNumber(reversalNumber) != null) {
             return failure("DUPLICATE_ENTRY", "Reversal ID or number already exists.")
         }
-        if (!periodPolicy.isOpen(original.effectiveDateEpochDay)) {
-            return failure("PERIOD_CLOSED", "The original fiscal period is closed; use an open-period reversal date.")
-        }
-        val reversedLines = original.lines.map { line ->
-            line.copy(debit = line.credit, credit = line.debit, description = "Reversal: ${line.description}")
-        }
+        if (!periodPolicy.isOpen(reversalDateEpochDay)) return failure("PERIOD_CLOSED", "The reversal date belongs to a closed fiscal period.")
+        val now = clock()
         val reversal = JournalEntry(
-            id = reversalId,
-            number = reversalNumber,
-            effectiveDateEpochDay = original.effectiveDateEpochDay,
-            description = "Reversal of ${original.number}",
-            status = JournalStatus.POSTED,
-            lines = reversedLines,
-            createdAtEpochMillis = clock(),
-            postedAtEpochMillis = clock(),
-            createdBy = approvedBy,
-            postedBy = approvedBy,
-            reversesEntryId = original.id
+            id = reversalId, number = reversalNumber, effectiveDateEpochDay = reversalDateEpochDay,
+            description = "Reversal of ${original.number}", status = JournalStatus.POSTED,
+            lines = original.lines.map { it.copy(debit = it.credit, credit = it.debit, description = "Reversal: ${it.description}") },
+            createdAtEpochMillis = now, postedAtEpochMillis = now, createdBy = approvedBy,
+            postedBy = approvedBy, reversesEntryId = original.id
         )
         validateEntry(reversal)?.let { return LedgerResult.Failure(it.first, it.second) }
+        val markedOriginal = original.copy(status = JournalStatus.REVERSED)
         return try {
-            store.saveReversal(reversal)
+            store.saveReversal(reversal, markedOriginal)
             LedgerResult.Success(reversal)
         } catch (t: Throwable) {
             failure("REVERSAL_FAILED", t.message ?: "Reversal failed.")
@@ -164,20 +142,15 @@ class DoubleEntryLedger(
     }
 
     private fun validateLine(line: JournalLine): Pair<String, String>? {
-        if (line.debit.amount < 0L || line.credit.amount < 0L) {
-            return "NEGATIVE_AMOUNT" to "Debit and credit amounts cannot be negative."
-        }
+        if (line.debit.amount < 0L || line.credit.amount < 0L) return "NEGATIVE_AMOUNT" to "Debit and credit amounts cannot be negative."
         val hasDebit = line.debit.amount > 0L
         val hasCredit = line.credit.amount > 0L
-        if (hasDebit == hasCredit) {
-            return "INVALID_JOURNAL_LINE" to "Each journal line must have exactly one positive side."
-        }
+        if (hasDebit == hasCredit) return "INVALID_JOURNAL_LINE" to "Each journal line must have exactly one positive side."
         if (line.debit.currency != line.credit.currency || line.debit.unit != line.credit.unit) {
             return "MIXED_CURRENCY" to "Debit and credit on a line must use the same currency and unit."
         }
         return null
     }
 
-    private fun <T> failure(code: String, message: String): LedgerResult<T> =
-        LedgerResult.Failure(code, message)
+    private fun <T> failure(code: String, message: String): LedgerResult<T> = LedgerResult.Failure(code, message)
 }
