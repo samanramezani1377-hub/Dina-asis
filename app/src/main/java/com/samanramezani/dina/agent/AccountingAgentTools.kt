@@ -41,7 +41,9 @@ class AccountingAgentTools(private val workspace: AccountingWorkspace) : AgentTo
             "create_period" -> createPeriod(step.arguments)
             "close_period", "reopen_period" -> periodApproval(step.tool, step.arguments)
             "close_fiscal_year", "reopen_fiscal_year" -> fiscalYearApproval(step.tool, step.arguments)
-            else -> legacyInvoiceTools.execute(step)
+            "find_customer", "find_product", "calculate_total", "create_invoice", "confirm_invoice", "send_invoice" ->
+                ToolResult(false, "ماژول فروش و فاکتور هنوز به دفترکل واقعی متصل نشده است؛ این ابزارها فقط در حالت آزمایشی مستقل قابل استفاده‌اند.")
+            else -> ToolResult(false, "ابزار حسابداری ناشناخته است: ${step.tool}")
         }
     } catch (t: Throwable) {
         ToolResult(false, "خطای اجرای ابزار حسابداری: ${t.message ?: "unknown"}")
