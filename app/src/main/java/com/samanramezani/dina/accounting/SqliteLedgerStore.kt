@@ -10,7 +10,7 @@ import android.database.sqlite.SQLiteOpenHelper
  * Durable local ledger store. Posted journal entries are immutable through this API.
  * Posting and reversal each run in a single SQLite transaction.
  */
-class SqliteLedgerStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION), LedgerStore, AccountCatalogStore {
+class SqliteLedgerStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION), LedgerStore, AccountCatalogStore, FiscalCalendarStore {
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
@@ -53,12 +53,99 @@ class SqliteLedgerStore(context: Context) : SQLiteOpenHelper(context, DATABASE_N
         )""".trimIndent())
         db.execSQL("CREATE INDEX idx_journal_entries_date ON journal_entries(effective_date, status)")
         db.execSQL("CREATE INDEX idx_journal_lines_account ON journal_lines(account_id, entry_id)")
+        createFiscalCalendarTables(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Versioned migrations must be added here. Never drop ledger data during an upgrade.
-        throw IllegalStateException("No migration path from database version $oldVersion to $newVersion")
+        // Additive migration: preserve every existing account and journal row.
+        if (oldVersion < 2) createFiscalCalendarTables(db)
+        if (newVersion > 2) {
+            throw IllegalStateException("No migration path from database version $newVersion")
+        }
     }
+
+    private fun createFiscalCalendarTables(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS fiscal_years (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            start_day INTEGER NOT NULL,
+            end_day INTEGER NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('OPEN','CLOSED')),
+            CHECK(start_day <= end_day)
+        )""".trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_fiscal_year_dates ON fiscal_years(start_day, end_day)")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS accounting_periods (
+            id TEXT PRIMARY KEY NOT NULL,
+            fiscal_year_id TEXT NOT NULL REFERENCES fiscal_years(id) ON DELETE RESTRICT,
+            name TEXT NOT NULL,
+            start_day INTEGER NOT NULL,
+            end_day INTEGER NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('OPEN','CLOSED')),
+            UNIQUE(fiscal_year_id, name),
+            CHECK(start_day <= end_day)
+        )""".trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_accounting_period_dates ON accounting_periods(start_day, end_day, status)")
+    }
+
+    override fun fiscalYears(): List<FiscalYear> {
+        val result = mutableListOf<FiscalYear>()
+        readableDatabase.query("fiscal_years", null, null, null, null, null, "start_day ASC").use { c ->
+            while (c.moveToNext()) result += c.toFiscalYear()
+        }
+        return result
+    }
+
+    override fun findFiscalYear(id: String): FiscalYear? =
+        readableDatabase.query("fiscal_years", null, "id=?", arrayOf(id), null, null, null)
+            .use { if (it.moveToFirst()) it.toFiscalYear() else null }
+
+    override fun saveFiscalYear(year: FiscalYear) {
+        val values = ContentValues().apply {
+            put("id", year.id); put("name", year.name); put("start_day", year.startEpochDay)
+            put("end_day", year.endEpochDay); put("status", year.status.name)
+        }
+        val db = writableDatabase
+        if (findFiscalYear(year.id) == null) db.insertOrThrow("fiscal_years", null, values)
+        else check(db.update("fiscal_years", values, "id=?", arrayOf(year.id)) == 1)
+    }
+
+    override fun periods(fiscalYearId: String): List<AccountingPeriod> {
+        val result = mutableListOf<AccountingPeriod>()
+        readableDatabase.query("accounting_periods", null, "fiscal_year_id=?", arrayOf(fiscalYearId),
+            null, null, "start_day ASC").use { c -> while (c.moveToNext()) result += c.toAccountingPeriod() }
+        return result
+    }
+
+    override fun findPeriod(id: String): AccountingPeriod? =
+        readableDatabase.query("accounting_periods", null, "id=?", arrayOf(id), null, null, null)
+            .use { if (it.moveToFirst()) it.toAccountingPeriod() else null }
+
+    override fun savePeriod(period: AccountingPeriod) {
+        val values = ContentValues().apply {
+            put("id", period.id); put("fiscal_year_id", period.fiscalYearId); put("name", period.name)
+            put("start_day", period.startEpochDay); put("end_day", period.endEpochDay); put("status", period.status.name)
+        }
+        val db = writableDatabase
+        if (findPeriod(period.id) == null) db.insertOrThrow("accounting_periods", null, values)
+        else check(db.update("accounting_periods", values, "id=?", arrayOf(period.id)) == 1)
+    }
+
+    private fun Cursor.toFiscalYear() = FiscalYear(
+        id = getString(getColumnIndexOrThrow("id")),
+        name = getString(getColumnIndexOrThrow("name")),
+        startEpochDay = getLong(getColumnIndexOrThrow("start_day")),
+        endEpochDay = getLong(getColumnIndexOrThrow("end_day")),
+        status = FiscalStatus.valueOf(getString(getColumnIndexOrThrow("status")))
+    )
+
+    private fun Cursor.toAccountingPeriod() = AccountingPeriod(
+        id = getString(getColumnIndexOrThrow("id")),
+        fiscalYearId = getString(getColumnIndexOrThrow("fiscal_year_id")),
+        name = getString(getColumnIndexOrThrow("name")),
+        startEpochDay = getLong(getColumnIndexOrThrow("start_day")),
+        endEpochDay = getLong(getColumnIndexOrThrow("end_day")),
+        status = FiscalStatus.valueOf(getString(getColumnIndexOrThrow("status")))
+    )
 
     override fun saveAccount(account: Account) {
         val values = ContentValues().apply {
@@ -238,6 +325,6 @@ class SqliteLedgerStore(context: Context) : SQLiteOpenHelper(context, DATABASE_N
 
     companion object {
         private const val DATABASE_NAME = "dina_accounting.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
     }
 }
