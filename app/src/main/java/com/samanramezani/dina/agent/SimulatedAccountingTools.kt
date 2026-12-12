@@ -5,15 +5,15 @@ import org.json.JSONObject
 import java.util.UUID
 
 /** Local-only mocks. No real accounting system or network is accessed. */
-class SimulatedAccountingTools {
+class SimulatedAccountingTools : AgentToolExecutor {
     private var customer: JSONObject? = null
     private var product: JSONObject? = null
     private var invoice: JSONObject? = null
 
-    fun currentInvoiceStatus(): String? = invoice?.optString("status")?.takeIf { it.isNotBlank() }
-    fun currentInvoiceSnapshot(): JSONObject? = invoice?.let { JSONObject(it.toString()) }
+    override fun currentInvoiceStatus(): String? = invoice?.optString("status")?.takeIf { it.isNotBlank() }
+    override fun currentInvoiceSnapshot(): JSONObject? = invoice?.let { JSONObject(it.toString()) }
 
-    fun execute(step: PlannedStep): ToolResult = when (step.tool) {
+    override fun execute(step: PlannedStep): ToolResult = when (step.tool) {
         "find_customer" -> findCustomer(step.arguments)
         "find_product" -> findProduct(step.arguments)
         "calculate_total" -> calculateTotal(step.arguments)
