@@ -110,8 +110,8 @@ class DoubleEntryLedger(
         if (approvedBy.isBlank()) return failure("APPROVER_REQUIRED", "An authorized approver is required.")
         val original = store.findEntry(entryId)
             ?: return failure("ENTRY_NOT_FOUND", "Journal entry was not found.")
-        if (original.status != JournalStatus.POSTED) return failure("ENTRY_NOT_POSTED", "Only a posted entry can be reversed.")
         if (store.entries().any { it.reversesEntryId == entryId }) return failure("ALREADY_REVERSED", "This journal entry has already been reversed.")
+        if (original.status != JournalStatus.POSTED) return failure("ENTRY_NOT_POSTED", "Only a posted entry can be reversed.")
         if (reversalId.isBlank() || reversalNumber.isBlank()) return failure("MISSING_REQUIRED_FIELD", "Reversal ID and number are required.")
         if (store.findEntry(reversalId) != null || store.findEntryByNumber(reversalNumber) != null) {
             return failure("DUPLICATE_ENTRY", "Reversal ID or number already exists.")
