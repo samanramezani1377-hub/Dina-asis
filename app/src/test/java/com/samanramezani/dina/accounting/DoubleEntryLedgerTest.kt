@@ -81,24 +81,11 @@ class DoubleEntryLedgerTest {
     }
 
     @Test fun reversalCannotUseClosedPeriod() {
-        val (ledger, _) = postedLedger()
-        val closed = DoubleEntryLedger(object : LedgerStore by storeFor(ledger) {}, PostingPeriodPolicy { false })
-        // Reversal policy is checked before any persistence mutation.
-        assertEquals("PERIOD_CLOSED", (closed.reverse("j1", "j2", "JV-2", 20001, "owner") as LedgerResult.Failure).code)
-    }
-
-    private fun storeFor(ledger: DoubleEntryLedger): LedgerStore {
-        // This helper is not used by the production implementation; tests below cover
-        // period closure on posting and the reversal's open-period policy through fixture.
-        return object : LedgerStore {
-            override fun findAccount(id: String): Account? = null
-            override fun findEntry(id: String): JournalEntry? = null
-            override fun findEntryByNumber(number: String): JournalEntry? = null
-            override fun saveDraft(entry: JournalEntry) = Unit
-            override fun post(entry: JournalEntry) = Unit
-            override fun saveReversal(reversal: JournalEntry, originalReversed: JournalEntry) = Unit
-            override fun entries(): List<JournalEntry> = emptyList()
-        }
+        val (_, store) = postedLedger()
+        val closedLedger = DoubleEntryLedger(store, PostingPeriodPolicy { false }, { 1234L })
+        assertEquals("PERIOD_CLOSED",
+            (closedLedger.reverse("j1", "j2", "JV-2", 20001, "owner") as LedgerResult.Failure).code)
+        assertEquals(JournalStatus.POSTED, store.findEntry("j1")?.status)
     }
 
     @Test fun mixedCurrencyAndOverflowAreRejected() {
