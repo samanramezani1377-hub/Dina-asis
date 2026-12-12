@@ -14,6 +14,12 @@ import com.samanramezani.dina.agent.AgentLogStore
 import com.samanramezani.dina.agent.DinaAgentEngine
 import java.time.LocalDate
 
+private data class JournalLineDraftInput(
+    val accountCode: String = "",
+    val side: String = "DEBIT",
+    val amount: String = ""
+)
+
 private enum class AccountingPage(val title: String) {
     HOME("داشبورد"), ACCOUNTS("حساب‌ها"), JOURNALS("اسناد"), REPORTS("گزارش‌ها"),
     PERIODS("سال مالی"), AI("دستیار هوشمند")
@@ -82,13 +88,21 @@ fun AccountingAppScreen(context: Context) {
                 revision++
             })
             AccountingPage.JOURNALS -> JournalsPage(accounts, entries,
-                onCreate = { date, description, debit, credit, amount ->
-                    val debitAccount = accounts.firstOrNull { it.code == debit }
-                    val creditAccount = accounts.firstOrNull { it.code == credit }
-                    if (debitAccount == null || creditAccount == null) {
-                        notice = "کد حساب بدهکار یا بستانکار پیدا نشد."
+                onCreate = { date, description, rows ->
+                    val lines = rows.mapNotNull { row ->
+                        val account = accounts.firstOrNull { it.code == row.accountCode && it.isActive }
+                        val amount = row.amount.toLongOrNull()
+                        if (account == null || amount == null || amount <= 0L) null else {
+                            val value = Money(amount, unit = MoneyUnit.TOMAN)
+                            val zero = Money(0L, unit = MoneyUnit.TOMAN)
+                            if (row.side == "DEBIT") JournalLine(account.id, value, zero, description)
+                            else JournalLine(account.id, zero, value, description)
+                        }
+                    }
+                    if (lines.size != rows.size) {
+                        notice = "هر ردیف باید کد حساب فعال و مبلغ معتبر داشته باشد."
                     } else {
-                        notice = workspace.createJournalDraft(date, description, debitAccount.id, creditAccount.id, amount).message()
+                        notice = workspace.createJournalDraftLines(date, description, lines).message()
                         revision++
                     }
                 },
@@ -156,36 +170,73 @@ private fun AccountsPage(
 @Composable
 private fun JournalsPage(
     accounts: List<Account>, entries: List<JournalEntry>,
-    onCreate: (String, String, String, String, Long) -> Unit,
+    onCreate: (String, String, List<JournalLineDraftInput>) -> Unit,
     onPost: (String) -> Unit, onReverse: (String, String) -> Unit
 ) {
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
     var description by remember { mutableStateOf("") }
-    var debit by remember { mutableStateOf("") }
-    var credit by remember { mutableStateOf("") }
-    var amount by remember { mutableStateOf("") }
     var reversalDate by remember { mutableStateOf(LocalDate.now().toString()) }
+    val lines = remember { mutableStateListOf(JournalLineDraftInput(), JournalLineDraftInput(side = "CREDIT")) }
+    val debitTotal = lines.filter { it.side == "DEBIT" }.fold(0L) { total, line ->
+        runCatching { Math.addExact(total, line.amount.toLongOrNull() ?: 0L) }.getOrDefault(Long.MAX_VALUE)
+    }
+    val creditTotal = lines.filter { it.side == "CREDIT" }.fold(0L) { total, line ->
+        runCatching { Math.addExact(total, line.amount.toLongOrNull() ?: 0L) }.getOrDefault(Long.MAX_VALUE)
+    }
+    val rowsValid = lines.size >= 2 && lines.all { row ->
+        row.accountCode.isNotBlank() && accounts.any { it.code == row.accountCode && it.isActive } &&
+            (row.amount.toLongOrNull() ?: 0L) > 0L
+    }
     Column(Modifier.fillMaxSize()) {
-        Text("ثبت سند دوطرفه", style = MaterialTheme.typography.h6)
-        Text("تاریخ میلادی ISO (YYYY-MM-DD)؛ مبلغ به تومان")
+        Text("ثبت سند چندردیفه", style = MaterialTheme.typography.h6)
+        Text("تاریخ میلادی ISO (YYYY-MM-DD)؛ همه مبالغ به تومان")
         OutlinedTextField(date, { date = it }, Modifier.fillMaxWidth(), label = { Text("تاریخ سند") })
-        OutlinedTextField(description, { description = it }, Modifier.fillMaxWidth(), label = { Text("شرح") })
-        OutlinedTextField(debit, { debit = it }, Modifier.fillMaxWidth(), label = { Text("کد حساب بدهکار") })
-        OutlinedTextField(credit, { credit = it }, Modifier.fillMaxWidth(), label = { Text("کد حساب بستانکار") })
-        OutlinedTextField(amount, { amount = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(), label = { Text("مبلغ (تومان)") })
+        OutlinedTextField(description, { description = it }, Modifier.fillMaxWidth(), label = { Text("شرح سند") })
+        Text("ردیف‌های سند (${lines.size})", style = MaterialTheme.typography.subtitle1)
+        LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 300.dp)) {
+            items(lines.size) { index ->
+                val row = lines[index]
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Text("ردیف ${index + 1}")
+                    OutlinedTextField(row.accountCode, { value -> lines[index] = row.copy(accountCode = value) },
+                        Modifier.fillMaxWidth(), label = { Text("کد حساب فعال") })
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            lines[index] = row.copy(side = if (row.side == "DEBIT") "CREDIT" else "DEBIT")
+                        }) { Text(if (row.side == "DEBIT") "بدهکار" else "بستانکار") }
+                        OutlinedTextField(row.amount, { value -> lines[index] = row.copy(amount = value.filter(Char::isDigit)) },
+                            Modifier.weight(1f), label = { Text("مبلغ تومان") })
+                        if (lines.size > 2) TextButton(onClick = { lines.removeAt(index) }) { Text("حذف") }
+                    }
+                }
+                Divider()
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { lines.add(JournalLineDraftInput()) }) { Text("افزودن ردیف بدهکار") }
+            OutlinedButton(onClick = { lines.add(JournalLineDraftInput(side = "CREDIT")) }) { Text("افزودن ردیف بستانکار") }
+        }
+        Text("جمع بدهکار: $debitTotal تومان")
+        Text("جمع بستانکار: $creditTotal تومان")
+        Text("اختلاف: ${kotlin.math.abs(debitTotal - creditTotal)} تومان",
+            color = if (debitTotal == creditTotal && debitTotal > 0L) MaterialTheme.colors.primary else MaterialTheme.colors.error)
         Button(onClick = {
-            amount.toLongOrNull()?.let { onCreate(date, description, debit, credit, it) }
-        }, enabled = description.isNotBlank() && debit.isNotBlank() && credit.isNotBlank() && (amount.toLongOrNull() ?: 0L) > 0L) {
-            Text("ذخیره پیش‌نویس سند")
+            onCreate(date, description, lines.toList())
+            lines.clear()
+            lines.add(JournalLineDraftInput())
+            lines.add(JournalLineDraftInput(side = "CREDIT"))
+        }, enabled = description.isNotBlank() && rowsValid && debitTotal > 0L && debitTotal == creditTotal) {
+            Text("ذخیره پیش‌نویس سند متوازن")
         }
         Divider(Modifier.padding(vertical = 6.dp))
-        Text("اسناد ثبت‌شده و پیش‌نویس‌ها", style = MaterialTheme.typography.subtitle1)
+        Text("اسناد و وضعیت آن‌ها", style = MaterialTheme.typography.subtitle1)
         OutlinedTextField(reversalDate, { reversalDate = it }, Modifier.fillMaxWidth(), label = { Text("تاریخ برگشت سند") })
         LazyColumn(Modifier.weight(1f)) {
             items(entries, key = { it.id }) { entry ->
                 Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                     Text("${entry.number} | ${entry.description}")
-                    Text("${entry.status} | تاریخ epoch: ${entry.effectiveDateEpochDay}", style = MaterialTheme.typography.caption)
+                    Text("${entry.status} | تعداد ردیف: ${entry.lines.size} | تاریخ epoch: ${entry.effectiveDateEpochDay}",
+                        style = MaterialTheme.typography.caption)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (entry.status == JournalStatus.DRAFT) Button(onClick = { onPost(entry.id) }) { Text("ثبت قطعی") }
                         if (entry.status == JournalStatus.POSTED) OutlinedButton(onClick = { onReverse(entry.id, reversalDate) }) { Text("برگشت سند") }
