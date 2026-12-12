@@ -24,16 +24,17 @@ class AccountingAgentTools(private val workspace: AccountingWorkspace) : AgentTo
             "post_journal" -> {
                 val entryId = step.arguments.optString("entry_id")
                 val entry = workspace.entries().firstOrNull { it.id == entryId }
-                    ?: return ToolResult(false, "سند با شناسه درخواستی پیدا نشد.")
-                if (entry.status != JournalStatus.DRAFT) {
-                    return ToolResult(false, "فقط سند پیش‌نویس قابل ارسال برای تأیید ثبت قطعی است؛ وضعیت فعلی=${entry.status}.")
+                when {
+                    entry == null -> ToolResult(false, "سند با شناسه درخواستی پیدا نشد.")
+                    entry.status != JournalStatus.DRAFT ->
+                        ToolResult(false, "فقط سند پیش‌نویس قابل ارسال برای تأیید ثبت قطعی است؛ وضعیت فعلی=${entry.status}.")
+                    else -> ToolResult(
+                        true,
+                        "درخواست ثبت قطعی پذیرفته شد اما سند هنوز پیش‌نویس است؛ تأیید انسانی در صفحه اسناد لازم است.",
+                        JSONObject().put("approval_required", true).put("entry_id", entry.id)
+                            .put("journal_number", entry.number).put("status", "DRAFT")
+                    )
                 }
-                ToolResult(
-                    true,
-                    "درخواست ثبت قطعی پذیرفته شد اما سند هنوز پیش‌نویس است؛ تأیید انسانی در صفحه اسناد لازم است.",
-                    JSONObject().put("approval_required", true).put("entry_id", entry.id)
-                        .put("journal_number", entry.number).put("status", "DRAFT")
-                )
             }
             "trial_balance" -> trialBalance()
             "general_ledger" -> generalLedger(step.arguments)
