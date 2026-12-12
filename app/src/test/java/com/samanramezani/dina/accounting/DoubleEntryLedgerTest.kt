@@ -159,4 +159,33 @@ class DoubleEntryLedgerTest {
             (LedgerReports.trialBalance(store.accounts.values.toList(), listOf(mixedEntry)) as LedgerResult.Failure).code
         )
     }
+
+    @Test fun trialBalanceRejectsMultipleCurrenciesEvenWhenEachNetsToZero() {
+        val (_, store) = postedLedger()
+        val base = store.entries().single()
+        val reversedIrr = base.copy(
+            id = "irr-reversal", number = "JV-IRR-R", status = JournalStatus.POSTED,
+            lines = base.lines.map { it.copy(debit = it.credit, credit = it.debit) }
+        )
+        val usd = base.copy(
+            id = "usd", number = "JV-USD",
+            lines = base.lines.map { line ->
+                line.copy(
+                    debit = Money(line.debit.amount, "USD", MoneyUnit.RIAL),
+                    credit = Money(line.credit.amount, "USD", MoneyUnit.RIAL)
+                )
+            }
+        )
+        val reversedUsd = usd.copy(
+            id = "usd-reversal", number = "JV-USD-R", status = JournalStatus.POSTED,
+            lines = usd.lines.map { it.copy(debit = it.credit, credit = it.debit) }
+        )
+        val result = LedgerReports.trialBalance(
+            store.accounts.values.toList(),
+            listOf(base, reversedIrr, usd, reversedUsd)
+        )
+        assertEquals("MULTIPLE_REPORT_CURRENCIES", (result as LedgerResult.Failure).code)
+    }
+
+
 }
