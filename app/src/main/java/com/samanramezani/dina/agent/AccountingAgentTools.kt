@@ -17,6 +17,8 @@ class AccountingAgentTools(private val workspace: AccountingWorkspace) : AgentTo
     override fun execute(step: PlannedStep): ToolResult = try {
         when (step.tool) {
             "list_accounts" -> listAccounts()
+            "list_journals" -> listJournals()
+            "set_account_status" -> setAccountStatus(step.arguments)
             "create_account" -> createAccount(step.arguments)
             "create_journal_draft" -> createJournalDraft(step.arguments)
             "post_journal" -> ToolResult(
@@ -30,10 +32,43 @@ class AccountingAgentTools(private val workspace: AccountingWorkspace) : AgentTo
             "create_fiscal_year" -> createFiscalYear(step.arguments)
             "create_period" -> createPeriod(step.arguments)
             "close_period", "reopen_period" -> periodApproval(step.tool, step.arguments)
+            "close_fiscal_year", "reopen_fiscal_year" -> fiscalYearApproval(step.tool, step.arguments)
             else -> legacyInvoiceTools.execute(step)
         }
     } catch (t: Throwable) {
         ToolResult(false, "خطای اجرای ابزار حسابداری: ${t.message ?: "unknown"}")
+    }
+
+    private fun listJournals(): ToolResult {
+        val array = JSONArray()
+        workspace.entries().forEach { entry ->
+            array.put(JSONObject().put("entry_id", entry.id).put("number", entry.number)
+                .put("date_epoch_day", entry.effectiveDateEpochDay).put("description", entry.description)
+                .put("status", entry.status.name).put("line_count", entry.lines.size))
+        }
+        return ToolResult(true, "فهرست اسناد واقعی دریافت شد؛ تعداد=${array.length()}.",
+            JSONObject().put("journal_entries", array))
+    }
+
+    private fun setAccountStatus(args: JSONObject): ToolResult {
+        val account = workspace.accounts().firstOrNull { it.code == args.optString("account_code") }
+            ?: return ToolResult(false, "حساب موردنظر پیدا نشد.")
+        val activeText = args.optString("active").lowercase()
+        if (activeText != "true" && activeText != "false") return ToolResult(false, "پارامتر active باید true یا false باشد.")
+        return when (val result = workspace.setAccountActive(account.id, activeText == "true")) {
+            is LedgerResult.Success -> ToolResult(true, "وضعیت حساب ${account.code} تغییر کرد.",
+                JSONObject().put("account_code", account.code).put("active", result.value.isActive))
+            is LedgerResult.Failure -> ToolResult(false, "${result.code}: ${result.message}")
+        }
+    }
+
+    private fun fiscalYearApproval(action: String, args: JSONObject): ToolResult {
+        val year = workspace.fiscalYears().firstOrNull { it.name == args.optString("fiscal_year_name") }
+            ?: return ToolResult(false, "سال مالی موردنظر پیدا نشد.")
+        return ToolResult(true, "درخواست تغییر وضعیت سال مالی دریافت شد؛ برای اعمال نهایی آن را در صفحه سال مالی تأیید کنید.",
+            JSONObject().put("approval_required", true).put("requested_action", action)
+                .put("fiscal_year_id", year.id).put("fiscal_year_name", year.name)
+                .put("current_status", year.status.name))
     }
 
     private fun periodApproval(action: String, args: JSONObject): ToolResult {
