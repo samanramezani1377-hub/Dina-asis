@@ -6,15 +6,15 @@
 - [ ] Replace synthetic accounting tools only after the real ledger services are available.
 
 ## Phase 1 — Double-entry domain core
-- [ ] Account and journal domain models
-- [ ] Debit/credit validation and balanced-entry invariant
-- [ ] Draft, post, reverse and closed-period rules
-- [ ] Unit tests for invalid and valid postings
+- [x] Account and journal domain models
+- [x] Debit/credit validation and balanced-entry invariant
+- [x] Draft, post, reverse and closed-period rules
+- [x] Unit tests for invalid and valid postings
 
 ## Phase 2 — Durable accounting storage
-- [ ] SQLite schema with foreign keys and database transactions
+- [x] SQLite schema with foreign keys and database transactions
 - [ ] Versioned migrations and seed chart of accounts
-- [ ] Atomic posting and immutable posted entries
+- [x] Atomic posting and immutable posted entries
 - [ ] Backup and restore verification
 
 ## Phase 3 — Accounting application UI
