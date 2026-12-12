@@ -97,6 +97,7 @@ class DoubleEntryLedgerTest {
         assertEquals("MIXED_CURRENCY", (ledger.totals(mixed) as LedgerResult.Failure).code)
         val overflow = listOf(
             JournalLine("cash", Money(Long.MAX_VALUE), Money(0)),
+            JournalLine("cash", Money(1), Money(0)),
             JournalLine("capital", Money(0), Money(Long.MAX_VALUE))
         )
         assertEquals("AMOUNT_OVERFLOW", (ledger.totals(overflow) as LedgerResult.Failure).code)
