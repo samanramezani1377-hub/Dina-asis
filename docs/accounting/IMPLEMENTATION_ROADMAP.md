@@ -74,3 +74,15 @@
 - AI cannot bypass application services or silently perform a human-approval-gated action.
 - Manual UI and AI tool calls produce the same persisted records and validation outcomes.
 - The prototype is not considered production-ready until authentication, audit, backup/restore, migration and business-module tests pass.
+
+
+## Delivered in the current branch
+- Multi-line balanced journal drafts through the shared workspace, manual editor and AI tool.
+- Persistent business partners (customer, supplier or both) with SQLite schema migration v2 → v3.
+- Shared manual/AI create, exact-name lookup, list and activation-status operations for business partners.
+
+## Next implementation slice
+- Product/service catalog and units.
+- Sales and purchase invoice drafts linked to persistent business partners.
+- Invoice line totals, discounts, taxes and validation.
+- Generate balanced journal drafts from invoice documents through the shared application service; keep final posting behind human approval.

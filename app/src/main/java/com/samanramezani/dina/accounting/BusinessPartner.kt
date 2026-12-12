@@ -7,7 +7,7 @@ data class BusinessPartner(
     val phone: String = "", val email: String = "", val nationalId: String = "",
     val address: String = "", val notes: String = "", val isActive: Boolean = true
 ) {
-    init { require(id.isNotBlank()); require(code.isNotBlank()); require(name.isNotBlank()) }
+    init { require(id.isNotBlank()); require(code.isNotBlank()) }
 }
 
 interface BusinessPartnerStore {

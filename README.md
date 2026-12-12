@@ -95,3 +95,7 @@ Workflow: `.github/workflows/android.yml`
 ## Safety
 
 All customer/product records are synthetic. Invoice creation, confirmation, and sending are simulated. No live accounting records are read or modified. Do not use this prototype for autonomous financial actions.
+
+
+### Business partners (current branch)
+Customers and suppliers are persistent SQLite records. Manual UI and AI share the same catalog service for creation, exact-name lookup, listing, activation and deactivation. Product and invoice workflows are still simulated and are not connected to the ledger.
