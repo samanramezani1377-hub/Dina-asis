@@ -21,7 +21,7 @@ private data class JournalLineDraftInput(
 )
 
 private enum class AccountingPage(val title: String) {
-    HOME("داشبورد"), ACCOUNTS("حساب‌ها"), JOURNALS("اسناد"), REPORTS("گزارش‌ها"),
+    HOME("داشبورد"), ACCOUNTS("حساب‌ها"), PARTNERS("طرف‌حساب‌ها"), JOURNALS("اسناد"), REPORTS("گزارش‌ها"),
     PERIODS("سال مالی"), AI("دستیار هوشمند")
 }
 
@@ -34,6 +34,7 @@ fun AccountingAppScreen(context: Context) {
     var revision by remember { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf("اطلاعات حسابداری روی همین دستگاه ذخیره می‌شود.") }
     val accounts = remember(revision) { workspace.accounts() }
+    val partners = remember(revision) { workspace.businessPartners() }
     val entries = remember(revision) { workspace.entries() }
     val years = remember(revision) { workspace.fiscalYears() }
 
@@ -52,19 +53,19 @@ fun AccountingAppScreen(context: Context) {
         Text("حسابداری دوطرفه • ذخیره‌سازی محلی SQLite", style = MaterialTheme.typography.caption)
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(AccountingPage.HOME, AccountingPage.ACCOUNTS, AccountingPage.JOURNALS).forEach {
+            listOf(AccountingPage.HOME, AccountingPage.ACCOUNTS, AccountingPage.PARTNERS).forEach {
                 Button(onClick = { page = it }, modifier = Modifier.weight(1f)) { Text(it.title) }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(AccountingPage.REPORTS, AccountingPage.PERIODS, AccountingPage.AI).forEach {
+            listOf(AccountingPage.JOURNALS, AccountingPage.REPORTS, AccountingPage.AI).forEach {
                 Button(onClick = { page = it }, modifier = Modifier.weight(1f)) { Text(it.title) }
             }
         }
         Text(notice, color = MaterialTheme.colors.primary, style = MaterialTheme.typography.caption)
         Divider(Modifier.padding(vertical = 6.dp))
         when (page) {
-            AccountingPage.HOME -> HomePage(accounts, entries, years, onNavigate = { page = it },
+            AccountingPage.HOME -> HomePage(accounts, partners, entries, years, onNavigate = { page = it },
                 onSeed = {
                     val defaults = listOf(
                         Triple("1000", "صندوق", AccountType.ASSET),
@@ -87,6 +88,17 @@ fun AccountingAppScreen(context: Context) {
                 notice = workspace.setAccountActive(id, active).message()
                 revision++
             })
+            AccountingPage.PARTNERS -> BusinessPartnersPage(partners,
+                onCreate = { name, kind, phone, email, address ->
+                    val parsedKind = runCatching { BusinessPartnerKind.valueOf(kind) }.getOrNull()
+                    notice = if (parsedKind == null) "نوع طرف حساب نامعتبر است." else
+                        workspace.createBusinessPartner(name, parsedKind, phone, email, address = address).message()
+                    revision++
+                },
+                onActive = { id, active ->
+                    notice = workspace.setBusinessPartnerActive(id, active).message()
+                    revision++
+                })
             AccountingPage.JOURNALS -> JournalsPage(accounts, entries,
                 onCreate = { date, description, rows ->
                     val lines = rows.mapNotNull { row ->
@@ -118,7 +130,7 @@ fun AccountingAppScreen(context: Context) {
 
 @Composable
 private fun HomePage(
-    accounts: List<Account>, entries: List<JournalEntry>, years: List<FiscalYear>,
+    accounts: List<Account>, partners: List<BusinessPartner>, entries: List<JournalEntry>, years: List<FiscalYear>,
     onNavigate: (AccountingPage) -> Unit, onSeed: () -> Unit
 ) {
     val drafts = entries.count { it.status == JournalStatus.DRAFT }
@@ -126,6 +138,7 @@ private fun HomePage(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("نمای کلی", style = MaterialTheme.typography.h6)
         Text("تعداد حساب‌ها: ${accounts.size}")
+        Text("تعداد مشتریان و تأمین‌کنندگان: ${partners.size}")
         Text("اسناد پیش‌نویس: $drafts")
         Text("اسناد ثبت‌شده / برگشتی: $posted")
         Text("سال‌های مالی: ${years.size}")
@@ -134,8 +147,55 @@ private fun HomePage(
             Button(onClick = onSeed) { Text("ایجاد کدینگ پایه") }
         }
         Button(onClick = { onNavigate(AccountingPage.ACCOUNTS) }) { Text("مدیریت کدینگ حساب‌ها") }
+        Button(onClick = { onNavigate(AccountingPage.PARTNERS) }) { Text("مدیریت مشتریان و تأمین‌کنندگان") }
         Button(onClick = { onNavigate(AccountingPage.JOURNALS) }) { Text("ثبت سند حسابداری") }
         Button(onClick = { onNavigate(AccountingPage.AI) }) { Text("انجام عملیات با دستیار هوشمند") }
+    }
+}
+
+@Composable
+private fun BusinessPartnersPage(
+    partners: List<BusinessPartner>,
+    onCreate: (String, String, String, String, String) -> Unit,
+    onActive: (String, Boolean) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var kind by remember { mutableStateOf("CUSTOMER") }
+    var phone by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize()) {
+        Text("ثبت مشتری یا تأمین‌کننده", style = MaterialTheme.typography.h6)
+        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("نام شخص یا شرکت") })
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("CUSTOMER" to "مشتری", "SUPPLIER" to "تأمین‌کننده", "BOTH" to "هر دو").forEach { (value, label) ->
+                Button(onClick = { kind = value }, enabled = kind != value) { Text(label) }
+            }
+        }
+        OutlinedTextField(phone, { phone = it }, Modifier.fillMaxWidth(), label = { Text("تلفن") })
+        OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("ایمیل") })
+        OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("نشانی") })
+        Button(onClick = {
+            onCreate(name.trim(), kind, phone.trim(), email.trim(), address.trim())
+            name = ""; phone = ""; email = ""; address = ""
+        }, enabled = name.isNotBlank()) { Text("ذخیره طرف حساب") }
+        Divider(Modifier.padding(vertical = 8.dp))
+        Text("فهرست طرف‌حساب‌ها (${partners.size})", style = MaterialTheme.typography.subtitle1)
+        LazyColumn(Modifier.weight(1f)) {
+            items(partners, key = { it.id }) { partner ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                    Text("${partner.name} • ${partner.code}", style = MaterialTheme.typography.subtitle1)
+                    Text("${partner.kind} | ${if (partner.isActive) "فعال" else "غیرفعال"}",
+                        style = MaterialTheme.typography.caption)
+                    if (partner.phone.isNotBlank()) Text(partner.phone)
+                    if (partner.email.isNotBlank()) Text(partner.email)
+                    TextButton(onClick = { onActive(partner.id, !partner.isActive) }) {
+                        Text(if (partner.isActive) "غیرفعال‌سازی" else "فعال‌سازی")
+                    }
+                    Divider()
+                }
+            }
+        }
     }
 }
 

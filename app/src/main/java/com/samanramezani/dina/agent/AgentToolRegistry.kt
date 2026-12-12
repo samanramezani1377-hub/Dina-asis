@@ -22,9 +22,26 @@ object AgentToolRegistry {
         .put("type", "integer").put("description", description)
 
     private val specs = listOf(
-        Spec("find_customer", "Find a customer by the exact name supplied by the user. This lookup can be performed before or after product lookup.", linkedMapOf(
+        Spec("find_customer", "Find a real customer in the local accounting database by exact name.", linkedMapOf(
             "name" to stringField("Complete customer name in the original language and script.")
         ), listOf("name")),
+        Spec("find_supplier", "Find a real supplier in the local accounting database by exact name.", linkedMapOf(
+            "name" to stringField("Complete supplier name in the original language and script.")
+        ), listOf("name")),
+        Spec("list_business_partners", "List real customers and suppliers stored in the local accounting database.", linkedMapOf()),
+        Spec("create_business_partner", "Create a real customer, supplier or combined business partner in the local accounting database.", linkedMapOf(
+            "name" to stringField("Full legal or display name."),
+            "kind" to stringField("CUSTOMER, SUPPLIER or BOTH."),
+            "phone" to stringField("Optional phone number."),
+            "email" to stringField("Optional email address."),
+            "national_id" to stringField("Optional national or company identifier."),
+            "address" to stringField("Optional postal address."),
+            "notes" to stringField("Optional internal notes.")
+        ), listOf("name", "kind")),
+        Spec("set_business_partner_status", "Activate or deactivate a real customer or supplier by partner code.", linkedMapOf(
+            "partner_code" to stringField("Exact partner code returned by list or create."),
+            "active" to stringField("Use true or false.")
+        ), listOf("partner_code", "active")),
         Spec("find_product", "Select a product by its exact name. Quantity and unit price may be supplied when known or provided later; preserve the full product name.", linkedMapOf(
             "name" to stringField("Complete product name and model in the original language and script."),
             "quantity" to integerField("Optional positive number of units; omit only when the quantity is not yet known."),

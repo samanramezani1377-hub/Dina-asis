@@ -12,11 +12,25 @@ class AccountingWorkspace(context: Context) {
     val store = SqliteLedgerStore(context.applicationContext)
     val calendar = FiscalCalendar(store, store)
     val catalog = AccountCatalog(store)
+    val businessPartnerCatalog = BusinessPartnerCatalog(store)
     val ledger = DoubleEntryLedger(store, calendar)
 
     fun accounts(): List<Account> = catalog.list()
     fun entries(): List<JournalEntry> = store.entries()
     fun fiscalYears(): List<FiscalYear> = calendar.years()
+    fun businessPartners(): List<BusinessPartner> = businessPartnerCatalog.list()
+    fun findBusinessPartner(name: String): BusinessPartner? = businessPartnerCatalog.findByName(name)
+
+    fun createBusinessPartner(
+        name: String, kind: BusinessPartnerKind, phone: String = "", email: String = "",
+        nationalId: String = "", address: String = "", notes: String = ""
+    ): LedgerResult<BusinessPartner> = businessPartnerCatalog.create(
+        BusinessPartner(UUID.randomUUID().toString(),
+            "BP-${UUID.randomUUID().toString().take(8).uppercase()}",
+            name.trim(), kind, phone, email, nationalId, address, notes)
+    )
+
+    fun setBusinessPartnerActive(id: String, active: Boolean) = businessPartnerCatalog.setActive(id, active)
 
     fun createAccount(
         code: String, name: String, type: AccountType, parentId: String? = null,

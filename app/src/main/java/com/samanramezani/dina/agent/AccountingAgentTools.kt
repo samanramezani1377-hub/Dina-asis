@@ -16,6 +16,11 @@ class AccountingAgentTools(private val workspace: AccountingWorkspace) : AgentTo
 
     override fun execute(step: PlannedStep): ToolResult = try {
         when (step.tool) {
+            "find_customer" -> findBusinessPartner(step.arguments, BusinessPartnerKind.CUSTOMER)
+            "find_supplier" -> findBusinessPartner(step.arguments, BusinessPartnerKind.SUPPLIER)
+            "list_business_partners" -> listBusinessPartners()
+            "create_business_partner" -> createBusinessPartner(step.arguments)
+            "set_business_partner_status" -> setBusinessPartnerStatus(step.arguments)
             "list_accounts" -> listAccounts()
             "list_journals" -> listJournals()
             "set_account_status" -> setAccountStatus(step.arguments)
@@ -43,12 +48,59 @@ class AccountingAgentTools(private val workspace: AccountingWorkspace) : AgentTo
             "create_period" -> createPeriod(step.arguments)
             "close_period", "reopen_period" -> periodApproval(step.tool, step.arguments)
             "close_fiscal_year", "reopen_fiscal_year" -> fiscalYearApproval(step.tool, step.arguments)
-            "find_customer", "find_product", "calculate_total", "create_invoice", "confirm_invoice", "send_invoice" ->
-                ToolResult(false, "ماژول فروش و فاکتور هنوز به دفترکل واقعی متصل نشده است؛ این ابزارها فقط در حالت آزمایشی مستقل قابل استفاده‌اند.")
+            "find_product", "calculate_total", "create_invoice", "confirm_invoice", "send_invoice" ->
+                ToolResult(false, "ماژول کالا و فاکتور هنوز به دفترکل واقعی متصل نشده است؛ این ابزارها فقط در حالت آزمایشی مستقل قابل استفاده‌اند.")
             else -> ToolResult(false, "ابزار حسابداری ناشناخته است: ${step.tool}")
         }
     } catch (t: Throwable) {
         ToolResult(false, "خطای اجرای ابزار حسابداری: ${t.message ?: "unknown"}")
+    }
+
+    private fun findBusinessPartner(args: JSONObject, expected: BusinessPartnerKind): ToolResult {
+        val name = args.optString("name").trim()
+        if (name.isBlank()) return ToolResult(false, "نام طرف حساب الزامی است.")
+        val partner = workspace.businessPartners().firstOrNull {
+            it.name.equals(name, ignoreCase = true) && (it.kind == expected || it.kind == BusinessPartnerKind.BOTH)
+        } ?: return ToolResult(false, "طرف حساب با نام دقیق «$name» پیدا نشد.")
+        return ToolResult(true, "طرف حساب واقعی پیدا شد.",
+            JSONObject().put("partner_id", partner.id).put("partner_code", partner.code)
+                .put("name", partner.name).put("kind", partner.kind.name)
+                .put("phone", partner.phone).put("active", partner.isActive))
+    }
+
+    private fun listBusinessPartners(): ToolResult {
+        val rows = JSONArray()
+        workspace.businessPartners().forEach { p ->
+            rows.put(JSONObject().put("partner_id", p.id).put("code", p.code).put("name", p.name)
+                .put("kind", p.kind.name).put("phone", p.phone).put("email", p.email).put("active", p.isActive))
+        }
+        return ToolResult(true, "فهرست طرف‌حساب‌های واقعی دریافت شد؛ تعداد=${rows.length()}.",
+            JSONObject().put("business_partners", rows))
+    }
+
+    private fun createBusinessPartner(args: JSONObject): ToolResult {
+        val kind = runCatching { BusinessPartnerKind.valueOf(args.optString("kind").uppercase()) }.getOrNull()
+            ?: return ToolResult(false, "نوع طرف حساب باید CUSTOMER، SUPPLIER یا BOTH باشد.")
+        return when (val result = workspace.createBusinessPartner(args.optString("name"), kind,
+            args.optString("phone"), args.optString("email"), args.optString("national_id"),
+            args.optString("address"), args.optString("notes"))) {
+            is LedgerResult.Success -> ToolResult(true, "طرف حساب واقعی ایجاد شد: ${result.value.name}.",
+                JSONObject().put("partner_id", result.value.id).put("code", result.value.code)
+                    .put("name", result.value.name).put("kind", result.value.kind.name))
+            is LedgerResult.Failure -> ToolResult(false, "${result.code}: ${result.message}")
+        }
+    }
+
+    private fun setBusinessPartnerStatus(args: JSONObject): ToolResult {
+        val partner = workspace.businessPartners().firstOrNull { it.code == args.optString("partner_code") }
+            ?: return ToolResult(false, "طرف حساب با کد درخواستی پیدا نشد.")
+        val active = args.optString("active").toBooleanStrictOrNull()
+            ?: return ToolResult(false, "پارامتر active باید true یا false باشد.")
+        return when (val result = workspace.setBusinessPartnerActive(partner.id, active)) {
+            is LedgerResult.Success -> ToolResult(true, "وضعیت طرف حساب تغییر کرد.",
+                JSONObject().put("partner_code", partner.code).put("active", result.value.isActive))
+            is LedgerResult.Failure -> ToolResult(false, "${result.code}: ${result.message}")
+        }
     }
 
     private fun listJournals(): ToolResult {

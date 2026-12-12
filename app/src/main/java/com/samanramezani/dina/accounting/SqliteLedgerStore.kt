@@ -10,7 +10,7 @@ import android.database.sqlite.SQLiteOpenHelper
  * Durable local ledger store. Posted journal entries are immutable through this API.
  * Posting and reversal each run in a single SQLite transaction.
  */
-class SqliteLedgerStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION), LedgerStore, AccountCatalogStore, FiscalCalendarStore {
+class SqliteLedgerStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION), LedgerStore, AccountCatalogStore, FiscalCalendarStore, BusinessPartnerStore {
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
@@ -54,14 +54,31 @@ class SqliteLedgerStore(context: Context) : SQLiteOpenHelper(context, DATABASE_N
         db.execSQL("CREATE INDEX idx_journal_entries_date ON journal_entries(effective_date, status)")
         db.execSQL("CREATE INDEX idx_journal_lines_account ON journal_lines(account_id, entry_id)")
         createFiscalCalendarTables(db)
+        createBusinessPartnerTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Additive migration: preserve every existing account and journal row.
+        // Additive migrations preserve existing accounting records.
         if (oldVersion < 2) createFiscalCalendarTables(db)
-        if (newVersion > 2) {
-            throw IllegalStateException("No migration path from database version $newVersion")
-        }
+        if (oldVersion < 3) createBusinessPartnerTable(db)
+        if (newVersion > 3) throw IllegalStateException("No migration path from database version $newVersion")
+    }
+
+    private fun createBusinessPartnerTable(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS business_partners (
+            id TEXT PRIMARY KEY NOT NULL,
+            code TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('CUSTOMER','SUPPLIER','BOTH')),
+            phone TEXT NOT NULL DEFAULT '',
+            email TEXT NOT NULL DEFAULT '',
+            national_id TEXT NOT NULL DEFAULT '',
+            address TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            is_active INTEGER NOT NULL DEFAULT 1
+        )""".trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_business_partners_name ON business_partners(name COLLATE NOCASE)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_business_partners_phone ON business_partners(phone)")
     }
 
     private fun createFiscalCalendarTables(db: SQLiteDatabase) {
@@ -145,6 +162,46 @@ class SqliteLedgerStore(context: Context) : SQLiteOpenHelper(context, DATABASE_N
         startEpochDay = getLong(getColumnIndexOrThrow("start_day")),
         endEpochDay = getLong(getColumnIndexOrThrow("end_day")),
         status = FiscalStatus.valueOf(getString(getColumnIndexOrThrow("status")))
+    )
+
+    override fun findBusinessPartner(id: String): BusinessPartner? =
+        readableDatabase.query("business_partners", null, "id=?", arrayOf(id), null, null, null)
+            .use { if (it.moveToFirst()) it.toBusinessPartner() else null }
+
+    override fun findBusinessPartnerByCode(code: String): BusinessPartner? =
+        readableDatabase.query("business_partners", null, "code=?", arrayOf(code), null, null, null)
+            .use { if (it.moveToFirst()) it.toBusinessPartner() else null }
+
+    override fun businessPartners(): List<BusinessPartner> {
+        val result = mutableListOf<BusinessPartner>()
+        readableDatabase.query("business_partners", null, null, null, null, null, "name COLLATE NOCASE ASC")
+            .use { cursor -> while (cursor.moveToNext()) result += cursor.toBusinessPartner() }
+        return result
+    }
+
+    override fun saveBusinessPartner(partner: BusinessPartner) {
+        val values = ContentValues().apply {
+            put("id", partner.id); put("code", partner.code); put("name", partner.name)
+            put("kind", partner.kind.name); put("phone", partner.phone); put("email", partner.email)
+            put("national_id", partner.nationalId); put("address", partner.address)
+            put("notes", partner.notes); put("is_active", if (partner.isActive) 1 else 0)
+        }
+        val db = writableDatabase
+        if (findBusinessPartner(partner.id) == null) db.insertOrThrow("business_partners", null, values)
+        else check(db.update("business_partners", values, "id=?", arrayOf(partner.id)) == 1)
+    }
+
+    private fun Cursor.toBusinessPartner() = BusinessPartner(
+        id = getString(getColumnIndexOrThrow("id")),
+        code = getString(getColumnIndexOrThrow("code")),
+        name = getString(getColumnIndexOrThrow("name")),
+        kind = BusinessPartnerKind.valueOf(getString(getColumnIndexOrThrow("kind"))),
+        phone = getString(getColumnIndexOrThrow("phone")),
+        email = getString(getColumnIndexOrThrow("email")),
+        nationalId = getString(getColumnIndexOrThrow("national_id")),
+        address = getString(getColumnIndexOrThrow("address")),
+        notes = getString(getColumnIndexOrThrow("notes")),
+        isActive = getInt(getColumnIndexOrThrow("is_active")) == 1
     )
 
     override fun saveAccount(account: Account) {
@@ -325,6 +382,6 @@ class SqliteLedgerStore(context: Context) : SQLiteOpenHelper(context, DATABASE_N
 
     companion object {
         private const val DATABASE_NAME = "dina_accounting.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
     }
 }

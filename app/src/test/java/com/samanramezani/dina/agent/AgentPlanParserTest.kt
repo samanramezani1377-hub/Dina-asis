@@ -230,4 +230,16 @@ class AgentPlanParserTest {
             .put("date_iso", "2026-12-12").put("description", "سند"))
         assertNotNull(AgentToolRegistry.validate(missing))
     }
+    @Test fun validatesBusinessPartnerTools() {
+        val create = PlannedStep("partner-create", "create_business_partner", org.json.JSONObject()
+            .put("name", "شرکت آزمایشی").put("kind", "SUPPLIER"))
+        assertNull(AgentToolRegistry.validate(create))
+        val missingName = PlannedStep("partner-invalid", "create_business_partner", org.json.JSONObject()
+            .put("kind", "CUSTOMER"))
+        assertNotNull(AgentToolRegistry.validate(missingName))
+        val supplier = PlannedStep("supplier-find", "find_supplier", org.json.JSONObject()
+            .put("name", "تأمین‌کننده نمونه"))
+        assertNull(AgentToolRegistry.validate(supplier))
+    }
+
 }
