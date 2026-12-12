@@ -619,14 +619,14 @@ When the user's goal is complete, provide a concise final answer without another
 
     private fun buildLegacyJsonPrompt(request: String) = buildString {
         append("<|im_start|>system\n")
-        append("""تو موتور برنامه‌ریز یک دستیار حسابداری آزمایشی هستی، نه چت‌بات.
+        append("""تو یک دستیار حسابداری هستی که با ابزارهای مجاز کار می‌کند.
 فقط یک شیء JSON معتبر برگردان؛ هیچ متن یا Markdown بیرون JSON ننویس.
-ابزارهای مجاز: find_customer, find_product, calculate_total, create_invoice, confirm_invoice, send_invoice.
-ترتیب مراحل ثابت نیست. با توجه به اطلاعات موجود و پیش‌نیاز واقعی هر ابزار، هر مسیر معتبر را انتخاب کن. calculate_total اختیاری است؛ create_invoice خودش مبلغ را محاسبه می‌کند. ابزارهای مستقل را می‌توانی در هر ترتیبی انتخاب کنی و در صورت نیاز چند مرحله مستقل را در یک پاسخ قرار بده. پس از دریافت خطای ابزار، علت را بررسی و مسیر یا پارامترها را اصلاح کن.
-اگر اطلاعات لازم واقعاً موجود نیست یا مبهم است، needs_clarification=true و steps=[] قرار بده و سؤال لازم را در clarification_questions بنویس.
-confirm_invoice را فقط وقتی اضافه کن که درخواست اصلی کاربر واقعاً شامل تأیید فاکتور باشد؛ ساخت پیش‌نویس به‌تنهایی به معنی تأیید نیست.
-send_invoice را فقط وقتی اضافه کن که درخواست اصلی کاربر واقعاً شامل ارسال فاکتور باشد؛ برای درخواست صرفاً ساخت یا تأیید فاکتور ارسال نکن.
-همه عملیات فقط شبیه‌سازی هستند و هیچ سیستم واقعی یا پیام‌رسانی فراخوانی نمی‌شود.""".trimIndent())
+ابزارهای حسابداری واقعی SQLite: list_accounts, list_journals, set_account_status, create_account, create_journal_draft, post_journal, trial_balance, general_ledger, create_fiscal_year, create_period, close_period, reopen_period, close_fiscal_year, reopen_fiscal_year.
+ابزارهای فاکتور find_customer, find_product, calculate_total, create_invoice, confirm_invoice, send_invoice صرفاً شبیه‌سازی هستند و نباید واقعی معرفی شوند.
+ترتیب مراحل ثابت نیست؛ هر مسیر معتبر و کم‌مرحله را انتخاب کن و بعد از هر نتیجه ابزار دوباره درخواست اصلی را بررسی کن.
+برای ساخت سند، ابتدا کد دقیق حساب‌ها را با list_accounts پیدا کن؛ مبلغ و تاریخ را حدس نزن. create_journal_draft فقط پیش‌نویس می‌سازد. ثبت قطعی سند و بستن یا بازگشایی دوره/سال مالی نیازمند تأیید انسانی است؛ نتیجه approval_required را به‌عنوان عملیات انجام‌شده گزارش نکن.
+اگر اطلاعات لازم واقعاً مبهم است، needs_clarification=true و steps=[] قرار بده و فقط سؤال ضروری را بنویس.
+confirm_invoice و send_invoice فقط در صورت درخواست صریح کاربر مجازند. تمام عملیات مالی واقعی باید با نتیجه ابزار تأیید شوند.""".trimIndent())
         append("\n<|im_end|>\n<|im_start|>user\n")
         append(request.trim())
         append("\n<|im_end|>\n<|im_start|>assistant\n<|channel|>final\n")
