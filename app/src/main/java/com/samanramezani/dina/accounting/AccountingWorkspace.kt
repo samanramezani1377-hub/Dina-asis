@@ -55,6 +55,28 @@ class AccountingWorkspace(context: Context) {
         )
     }
 
+    fun createJournalDraftLines(
+        dateIso: String, description: String, lines: List<JournalLine>,
+        currency: String = "IRR", unit: MoneyUnit = MoneyUnit.TOMAN
+    ): LedgerResult<JournalEntry> {
+        val date = runCatching { LocalDate.parse(dateIso.trim()) }.getOrNull()
+            ?: return LedgerResult.Failure("INVALID_DATE", "تاریخ باید به شکل YYYY-MM-DD باشد.")
+        if (description.isBlank()) return LedgerResult.Failure("DESCRIPTION_REQUIRED", "شرح سند الزامی است.")
+        if (lines.size < 2) return LedgerResult.Failure("ENTRY_REQUIRES_TWO_LINES", "سند باید حداقل دو ردیف داشته باشد.")
+        val normalized = lines.map { line ->
+            line.copy(
+                debit = Money(line.debit.amount, currency, unit),
+                credit = Money(line.credit.amount, currency, unit)
+            )
+        }
+        val number = "JV-${UUID.randomUUID().toString().take(8).uppercase()}"
+        return ledger.createDraft(
+            id = UUID.randomUUID().toString(), number = number,
+            effectiveDateEpochDay = date.toEpochDay(), description = description.trim(),
+            lines = normalized, createdBy = "local-user"
+        )
+    }
+
     fun postDraft(entryId: String): LedgerResult<JournalEntry> = ledger.post(entryId, "local-user")
 
     fun reverseEntry(entryId: String, dateIso: String): LedgerResult<JournalEntry> {
