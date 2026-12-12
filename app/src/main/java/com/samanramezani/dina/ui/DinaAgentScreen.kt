@@ -29,9 +29,16 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun DinaAgentScreen(context: Context, toolExecutorFactory: (() -> AgentToolExecutor)? = null) {
-    val logs = remember { AgentLogStore() }
-    val engine = remember { DinaAgentEngine(logs, toolExecutorFactory) }
+fun DinaAgentScreen(
+    context: Context,
+    toolExecutorFactory: (() -> AgentToolExecutor)? = null,
+    logsOverride: AgentLogStore? = null,
+    engineOverride: DinaAgentEngine? = null
+) {
+    val localLogs = remember { AgentLogStore() }
+    val logs = logsOverride ?: localLogs
+    val localEngine = remember { DinaAgentEngine(logs, toolExecutorFactory) }
+    val engine = engineOverride ?: localEngine
     val queue = remember { AgentTaskQueue(context, engine, logs).also { it.restore() } }
     val tasks by queue.tasks.collectAsState()
     val scope = rememberCoroutineScope()
