@@ -196,7 +196,7 @@ class AgentPlanParserTest {
         val names = AgentToolRegistry.names()
         listOf(
             "list_accounts", "list_journals", "set_account_status", "create_account",
-            "create_journal_draft", "post_journal", "trial_balance", "general_ledger",
+            "create_journal_draft", "create_multi_line_journal_draft", "post_journal", "trial_balance", "general_ledger",
             "create_fiscal_year", "create_period", "close_period", "reopen_period",
             "close_fiscal_year", "reopen_fiscal_year"
         ).forEach { assertTrue("Missing tool: $it", it in names) }
@@ -218,5 +218,16 @@ class AgentPlanParserTest {
             .put("credit_account_code", "1000")
             .put("amount_toman", 0L))
         assertNotNull(AgentToolRegistry.validate(invalid))
+    }
+
+    @Test fun validatesMultiLineJournalToolContract() {
+        val valid = PlannedStep("multi", "create_multi_line_journal_draft", org.json.JSONObject()
+            .put("date_iso", "2026-12-12")
+            .put("description", "ثبت هزینه و مالیات")
+            .put("lines_json", """[{"account_code":"5000","side":"DEBIT","amount_toman":1000},{"account_code":"2100","side":"CREDIT","amount_toman":1000}]"""))
+        assertNull(AgentToolRegistry.validate(valid))
+        val missing = PlannedStep("multi-missing", "create_multi_line_journal_draft", org.json.JSONObject()
+            .put("date_iso", "2026-12-12").put("description", "سند"))
+        assertNotNull(AgentToolRegistry.validate(missing))
     }
 }
