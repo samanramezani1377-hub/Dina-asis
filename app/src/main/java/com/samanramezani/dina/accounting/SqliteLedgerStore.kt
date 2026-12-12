@@ -70,7 +70,13 @@ class SqliteLedgerStore(context: Context) : SQLiteOpenHelper(context, DATABASE_N
             put("is_active", if (account.isActive) 1 else 0)
             put("is_control", if (account.isControlAccount) 1 else 0)
         }
-        writableDatabase.insertOrThrow("accounts", null, values)
+        val db = writableDatabase
+        if (findAccount(account.id) == null) {
+            db.insertOrThrow("accounts", null, values)
+        } else {
+            val changed = db.update("accounts", values, "id=?", arrayOf(account.id))
+            check(changed == 1) { "Account update did not affect exactly one row." }
+        }
     }
 
     override fun findAccount(id: String): Account? =
