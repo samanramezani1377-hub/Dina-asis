@@ -4,10 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DoubleEntryLedgerTest {
-    private class TestStore : LedgerStore {
+    private class TestStore : LedgerStore, AccountCatalogStore {
         val accounts = mutableMapOf<String, Account>()
         val journal = linkedMapOf<String, JournalEntry>()
         override fun findAccount(id: String) = accounts[id]
+        override fun findAccountByCode(code: String) = accounts.values.firstOrNull { it.code == code }
+        override fun accounts() = accounts.values.toList()
+        override fun saveAccount(account: Account) { accounts[account.id] = account }
         override fun findEntry(id: String) = journal[id]
         override fun findEntryByNumber(number: String) = journal.values.firstOrNull { it.number == number }
         override fun saveDraft(entry: JournalEntry) { journal[entry.id] = entry }
