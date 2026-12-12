@@ -58,6 +58,11 @@ object AgentToolRegistry {
             "credit_account_code" to stringField("Existing credit account code."),
             "amount_toman" to integerField("Positive amount in Toman.")
         ), listOf("date_iso", "description", "debit_account_code", "credit_account_code", "amount_toman")),
+        Spec("create_multi_line_journal_draft", "Create a real balanced journal draft with two or more debit/credit lines. lines_json must be a JSON array string; each item has account_code, side (DEBIT or CREDIT), and positive amount_toman. Every line is one side only. Amounts are in Toman. Creates a draft only.", linkedMapOf(
+            "date_iso" to stringField("Effective date YYYY-MM-DD."),
+            "description" to stringField("Journal description."),
+            "lines_json" to stringField("JSON array string of line objects: [{\"account_code\":\"1000\",\"side\":\"DEBIT\",\"amount_toman\":1000},{\"account_code\":\"4000\",\"side\":\"CREDIT\",\"amount_toman\":1000}].")
+        ), listOf("date_iso", "description", "lines_json")),
         Spec("post_journal", "Post an existing journal draft to the actual ledger. Posting is final and requires an explicit user request.", linkedMapOf(
             "entry_id" to stringField("Exact journal entry ID.")
         ), listOf("entry_id")),
