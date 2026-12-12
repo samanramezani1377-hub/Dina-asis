@@ -517,7 +517,8 @@ class DinaAgentEngine(\n    private val logs: AgentLogStore,\n    private val to
             .put("current_invoice", tools.currentInvoiceSnapshot() ?: JSONObject.NULL)
             .put("planned_steps", JSONArray(planned.map { JSONObject().put("id",it.id).put("tool",it.tool).put("arguments",it.arguments) }))
             .put("executed_steps", JSONArray(executed))
-            .put("simulation_only", true).put("real_accounting_system_touched", false)
+            .put("simulation_only", executed.none { it.optBoolean("success") && isRealAccountingTool(it.optString("tool")) })
+            .put("real_accounting_system_touched", executed.any { it.optBoolean("success") && isRealAccountingTool(it.optString("tool")) })
         val reviewerMessages = ReviewerOutputContract.buildMessages(evidence)
         val reviewerConversation = reviewerMessages + reviewerHistory
         val prompt = NativeLlamaCpp.formatChat(reviewerConversation, addAssistant = true, enableThinking = false)
@@ -598,9 +599,9 @@ Extract the exact price from the original request. Interpret Persian and Arabic 
 Never invent values, tool results, records, or completed actions.
 Use the LFM3 XML tool-call format and declared function/parameter names. Include required parameters and use ASCII digits for numeric values. Escape XML special characters in parameter values (for example &amp;, &lt;, &gt;, &quot;). Return only the next tool_call in this response; do not include additional unexecuted calls. Do not claim completion in the same response as a tool call. You may reason before the tool call inside the thinking block.
 If a required value is missing or genuinely ambiguous, ask one concise clarification question instead of guessing. If a tool returns an error, understand the error, correct the call or choose another valid route; never repeat an identical failed call unchanged.
-Only call confirm_invoice when your interpretation of the complete original request is that the user asks for confirmation; creating a draft does not imply confirmation. Only call send_invoice when your interpretation of the complete original request is that the user asks to send. The send tool itself requires a confirmed invoice.
+Accounting tools operate on the real local SQLite ledger: list_accounts, create_account, create_journal_draft, trial_balance, general_ledger, create_fiscal_year, and create_period. Use these tools for actual accounting requests; never fabricate accounts, balances, journal IDs, or report values. For journal creation, resolve exact account codes from list_accounts and preserve the exact amount, currency unit, and date. Journal creation creates a DRAFT only. post_journal, close_period, and reopen_period require human approval; if the tool says approval_required, clearly tell the user that the operation is waiting for their approval and never claim it was completed. Do not treat a draft as posted. The invoice tools (find_customer, find_product, calculate_total, create_invoice, confirm_invoice, send_invoice) remain simulated test tools and must always be described as simulated. Only call confirm_invoice when the original request explicitly asks for confirmation; only call send_invoice when it explicitly asks for sending.
 When you need information from the user, after closing the thinking block return exactly one <clarification>...</clarification> block containing the question. This is the only task-specific marker needed for clarification. When the task is complete, close the thinking block and write the complete user-facing answer as ordinary assistant message text; do not wrap a normal final answer in a custom tag.
-When the user's goal is complete, provide a concise final answer without another tool call. Write fluent, natural Persian; avoid malformed wording, unnecessary parenthetical translations, and repeated statements. State clearly whether the result is a draft, confirmed, or sent. These are local simulated tools only; never claim that a real invoice, message, or external action was created, confirmed, or sent.""".trimIndent())
+When the user's goal is complete, provide a concise final answer without another tool call. Write fluent, natural Persian. Distinguish real SQLite accounting operations from simulated invoice operations. State clearly whether a journal is a draft or posted, and whether a high-impact action is waiting for human approval. Never claim an action succeeded unless the tool result confirms it.""".trimIndent())
     }
 
     private fun buildLfm3Prompt(request: String): String = NativeLlamaCpp.formatChat(
@@ -637,7 +638,13 @@ send_invoice را فقط وقتی اضافه کن که درخواست اصلی �
             .put("executed_steps", JSONArray(steps)).put("raw_model_output", raw)
             .put("performance", performance)
             .put("model", loadedPath?.let { File(it).name } ?: "Unknown GGUF").put("runtime", "llama.cpp Android")
-            .put("execution_backend", "CPU").put("simulation_only", true)
-            .put("real_accounting_system_touched", false)
+            .put("execution_backend", "CPU")
+            .put("simulation_only", steps.none { it.optBoolean("success") && isRealAccountingTool(it.optString("tool")) })
+            .put("real_accounting_system_touched", steps.any { it.optBoolean("success") && isRealAccountingTool(it.optString("tool")) })
             .put("generated_at_epoch_ms", System.currentTimeMillis()).toString(2)
+
+    private fun isRealAccountingTool(name: String): Boolean = name in setOf(
+        "list_accounts", "create_account", "create_journal_draft", "trial_balance",
+        "general_ledger", "create_fiscal_year", "create_period"
+    )
 }
