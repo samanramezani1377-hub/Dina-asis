@@ -14,6 +14,8 @@
 ## Phase 2 — Durable accounting storage
 - [x] SQLite schema with foreign keys and database transactions
 - [ ] Versioned migrations and seed chart of accounts
+- [x] Configurable chart-of-accounts catalog with parent/type/code validation
+- [x] Account activation/deactivation rules
 - [x] Atomic posting and immutable posted entries
 - [ ] Backup and restore verification
 
@@ -21,7 +23,8 @@
 - [ ] Dashboard and company setup
 - [ ] Chart of accounts
 - [ ] Journal entry editor with live debit/credit totals
-- [ ] General ledger and trial balance
+- [x] Trial balance calculation service (UI integration pending)
+- [ ] General ledger query and UI integration
 - [ ] Fiscal year/period controls
 
 ## Phase 4 — Business operations
